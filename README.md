@@ -1,0 +1,138 @@
+# 微信表情包转发到丰声 Next
+
+关注者给微信公众号发一张表情包，机器人把它转发到管理员指定的丰声 Next 群。支持静态图片和动态 GIF，发送时保留原文件。管理员配置一次目标群，关注者无需绑定。
+
+> **请使用专用公众号和授权群聊。** 这个项目会处理私信里的普通照片，也可能将会话标为已读。请提前告知关注者图片的去向和可见范围。建议先用测试群验证。
+
+## 工作流程
+
+```mermaid
+flowchart TD
+    A[关注者发送图片或 GIF] --> B[公众号近期私信]
+    B --> C[云端 Chrome 扩展轮巡会话]
+    C --> D[按消息编号下载并去重]
+    D --> E[转发服务上传原图]
+    E --> F[应用机器人发送到指定群]
+    F --> G{查询发送状态}
+    G -->|SUCCESS| H[记录成功并删除下载副本]
+    G -->|处理中| G
+    G -->|失败或结果不明| I[保留文件供管理员核对]
+```
+
+云端浏览器负责接收图片，Python 服务通过钉钉 OpenAPI 发送。两个服务由 systemd 管理。日常运行无需个人电脑在线，无需登录 DWS，也不需要域名或公网 Web 端口。
+
+## 1. 准备账号
+
+### 微信公众号
+
+1. 打开[微信公众平台](https://mp.weixin.qq.com/)，选择注册订阅号。个人主体按页面要求完成邮箱验证、管理员身份验证和账号设置。已有公众号可直接使用。
+2. 用另一个微信号关注公众号，分别发送一张普通图片和一张动态表情。
+3. 管理员进入「私信 → 近期私信」，确认图片可查看、动图可播放。后续在服务器的专用浏览器中扫码登录同一账号。
+
+### 丰声 Next 机器人
+
+在[钉钉开放平台](https://open.dingtalk.com/)选择对应组织，创建企业内部应用，添加机器人能力，配置可用范围并按组织要求发布生效。确认应用能上传媒体、发送群消息和查询发送状态，然后把机器人加入目标群。
+
+| 安装提示 | 如何填写 |
+| --- | --- |
+| DINGTALK_APP_KEY | 应用的 AppKey 或 Client ID |
+| DINGTALK_ROBOT_CODE | 机器人 RobotCode，与 AppKey 一致时可直接回车 |
+| AppSecret | 应用密钥，终端隐藏输入 |
+| DINGTALK_CONVERSATION_ID | 目标群的完整 openConversationId，保留末尾等号 |
+
+如果不知道群 ID，请先在机器人配置中启用 Stream 消息接收。安装时可通过群内 @ 机器人获取，详见第 4 步。已有群 ID 的管理员可以跳过 Stream 配置。
+
+## 2. 从 GitHub 安装
+
+已验证的环境为 **Ubuntu 22.04 x86_64**，2 核、2 GiB 内存。建议预留至少 3 GiB 磁盘空间。需要可用的 Ubuntu 软件源（含 universe）、PyPI、GitHub、Chrome for Testing 下载源，以及微信和钉钉出站网络。
+
+在服务器 SSH 终端或阿里云 Workbench 中执行。安装器会创建系统用户、安装桌面和 Python 依赖、注册两个服务。建议先检查源码再授予管理员权限。
+
+```bash
+sudo apt-get update
+sudo apt-get install -y git python3 ca-certificates
+git clone https://github.com/IR1SSS/Wechat-Meme-to-FengshengNext.git
+cd Wechat-Meme-to-FengshengNext
+python3 cloud/build.py
+python3 wechat-next.pyz verify
+sudo python3 wechat-next.pyz install
+```
+
+首次构建下载约 200 MB 的浏览器并校验 SHA-256。安装时按提示设置独立的 8 位随机 VNC 密码，确认保存。看到 `Sign in via noVNC` 时，**保持安装终端打开，先完成下一步**。
+
+<details>
+<summary>服务器无法下载 Chrome 时如何安装</summary>
+
+在可联网的电脑上克隆同一仓库并运行 `python3 cloud/build.py`，将生成的 `wechat-next.pyz` 单独上传到服务器，再执行上面的 verify 和 install。也可以手动从 [Chrome for Testing](https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/linux64/chrome-linux64.zip) 获取指定版本，放到项目的 `data/cloud-build/offline/chrome-linux64.zip` 后重新构建。安装阶段仍需系统和 Python 软件源。
+
+</details>
+
+## 3. 登录云端微信
+
+在**自己的电脑**上另开一个终端，把下方账号和主机名换成允许 SSH 转发的登录信息。使用密钥时加上 `-i 私钥路径`。首次连接请核对服务器主机指纹。
+
+```bash
+ssh -N -L 127.0.0.1:6080:127.0.0.1:6080 username@server.example.com
+```
+
+1. 保持隧道打开，在本机浏览器访问 [noVNC](http://127.0.0.1:6080/vnc.html)，连接并输入 VNC 密码。安全组仅需允许管理来源访问 SSH，**请勿向公网开放 5900 或 6080**。
+2. 在云端 Chrome 打开 [微信公众平台](https://mp.weixin.qq.com/)，扫码登录并进入「近期私信」。只保留一个私信标签，确认左下角轮巡已启动。
+3. 等历史图片下载完成，再回到安装终端按回车。转发器只跳过首次启动前已写入的文件，之后补下载的旧图仍可能转发。
+
+## 4. 配置目标群并验收
+
+按提示输入应用参数。密钥仅在服务器上输入，配置保存到 `/etc/wechat-relay.env`，文件权限为 `0600`。
+
+- **已知群 ID**：监听提示直接回车，粘贴完整群 ID。
+- **未知群 ID**：监听提示输入 `y`，填写完整群名。看到 `STREAM_READY` 后，五分钟内在目标群从 @ 列表选中机器人并发送「测试」。核对输出的群 ID。若存在同名群，仅在目标群触发。
+
+核对最终目标后输入 `y`。在项目目录执行以下命令。
+
+```bash
+sudo python3 wechat-next.pyz check
+sudo python3 wechat-next.pyz logs
+```
+
+看到 `READY` 后，给公众号发一张新静态图和一张 GIF。确认群内能看到图片、GIF 能动，日志依次出现 `sending → pending → sent → deleted`。删除只针对服务器下载副本。按 Ctrl+C 退出日志，断开 SSH 或 noVNC 后服务继续运行。请保留云端 Chrome 和私信页。
+
+## 日常维护
+
+| 任务 | 命令 |
+| --- | --- |
+| 更换群或轮换密钥 | `sudo python3 wechat-next.pyz configure` |
+| 查看开机自启状态 | `systemctl is-enabled wechat-cloud wechat-relay` |
+| 查看运行状态 | `systemctl is-active wechat-cloud wechat-relay` |
+| 检查浏览器日志 | `sudo journalctl -u wechat-cloud -n 40 --no-pager` |
+| 检查转发日志 | `sudo journalctl -u wechat-relay -n 40 --no-pager` |
+| 查看图片占用 | `sudo du -sh /var/lib/wechat-cloud/Downloads/WeChat-GIF` |
+| 暂停或恢复转发 | `sudo systemctl stop wechat-relay` 或 `sudo systemctl start wechat-relay` |
+
+**升级**时在仓库目录执行下列命令。升级会重启浏览器和转发器，保留现有配置、浏览器档案与消息记录。升级后检查微信登录状态。
+
+```bash
+git pull --ff-only
+python3 cloud/build.py
+python3 wechat-next.pyz verify
+sudo python3 wechat-next.pyz install
+```
+
+### 常见问题
+
+- **服务正常但没有新图片**：通过 SSH 隧道查看微信登录状态、私信页面和轮巡开关。会话过期需要重新扫码。页面布局变化可能影响扩展，服务状态无法证明微信仍在线。
+- **文件一直留在下载目录**：上传失败会退避重试。已取得回执的任务会继续查询。发送超时或最终失败时保留文件，先核对群内结果，避免重复发送。历史文件及未完成下载也会保留。
+- **重启与切群**：转发器使用 SQLite 保存进度。请保留 `/var/lib/wechat-relay/relay.db` 和 `/var/lib/wechat-cloud/profile`。暂停期间收到的图可能在恢复后补发。已有旧目标记录的任务不会自动改投新群。
+- **隐私与凭证**：不要公开密钥、登录票据、浏览器档案、原始私信或数据库。日志和截图分享前请脱敏。如密钥泄露，请在开放平台轮换并重新配置。
+
+## 开发与测试
+
+扩展源码位于 `cloud/extension/`，构建入口为 `cloud/build.py`。转发和群查询分别由 `ding_relay.py`、`ding_probe.py` 实现。测试使用合成图片、模拟回调和临时数据库，无需微信账号或机器人密钥。
+
+安装 Python 3.10、Node.js 24 和 npm 后，在项目根目录执行。
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+npm ci --prefix tests
+python3 cloud/build.py
+.venv/bin/python -m pytest -q tests
+```

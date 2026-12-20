@@ -1,0 +1,9 @@
+{
+  "manifest_version": 3,
+  "name": "公众号表情包本地保存",
+  "version": "0.4.1",
+  "description": "开启时补存当前对话已加载的图片，继续保存新图片和动图。关闭或刷新页面即停止。",
+  "permissions": ["activeTab", "scripting", "downloads"],
+  "action": {"default_title": "点击开始或停止保存当前消息页的图片"},
+  "background": {"service_worker": "worker-041.js"}
+}

@@ -1,0 +1,26 @@
+[Unit]
+Description=WeChat inbox Chromium and private desktop
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=4
+
+[Service]
+Type=simple
+User=wxinbox
+Group=wxinbox
+WorkingDirectory=/var/lib/wechat-cloud
+Environment=HOME=/var/lib/wechat-cloud
+Environment=LANG=C.UTF-8
+UMask=0077
+PrivateTmp=true
+ProtectHome=true
+NoNewPrivileges=true
+LimitCORE=0
+ExecStart=/usr/bin/xvfb-run -a -s "-screen 0 1440x900x24 -nolisten tcp" /bin/bash /opt/wechat-cloud/run.sh
+Restart=always
+RestartSec=12
+TimeoutStopSec=25
+
+[Install]
+WantedBy=multi-user.target

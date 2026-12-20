@@ -18,7 +18,7 @@ API = "https://api.dingtalk.com/v1.0/"
 
 MAX_EDGE = 280
 PNG_GOAL = 32 * 1024
-GIF_GOAL = 192 * 1024
+GIF_GOAL = 512 * 1024
 
 
 def _png(frame):
@@ -62,6 +62,43 @@ def _encode_frames(images, delays, loop, transparent):
     return out.getvalue()
 
 
+def _sample(frames, delays, interval):
+    # Quantize frame start times, carrying skipped time into the previous frame.
+    images, times = [], []
+    elapsed = next_start = 0
+    for frame, delay in zip(frames, delays, strict=True):
+        if elapsed >= next_start:
+            images.append(frame)
+            times.append(delay)
+            next_start = (elapsed // interval + 1) * interval
+        else:
+            times[-1] += delay
+        elapsed += delay
+    if len(images) < 2:
+        return frames, delays
+    return images, times
+
+
+def _fit_frames(images, delays, loop, transparent, full):
+    if len(full) <= GIF_GOAL:
+        return full, delays
+    best, times = full, delays
+    previous = delays
+    for interval in (50, 60, 80, 90, 100):
+        sampled, durations = _sample(images, delays, interval)
+        if durations == previous or len(sampled) == len(images):
+            continue
+        previous = durations
+        if max(durations) > 655350:
+            continue
+        candidate = _encode_frames(sampled, durations, loop, transparent)
+        if len(candidate) < len(best):
+            best, times = candidate, durations
+        if len(best) <= GIF_GOAL:
+            break
+    return best, times
+
+
 def _gif(images, delays, loop):
     best = None
     # Each pass uses the decoded source. Never re-compress an earlier attempt.
@@ -94,11 +131,14 @@ def _gif(images, delays, loop):
         candidate = _encode_frames(output, delays, loop, transparent)
         if best is None or len(candidate) < len(best):
             best = candidate
+            best_frames = output
         if len(candidate) <= GIF_GOAL:
             break
+    best, expected = _fit_frames(best_frames, delays, loop, transparent, best)
     with Image.open(io.BytesIO(best)) as check:
         if (check.info.get("loop") != loop or
-                [f.info.get("duration", 0) for f in ImageSequence.Iterator(check)] != delays):
+                [f.info.get("duration", 0) for f in ImageSequence.Iterator(check)] != expected or
+                sum(expected) != sum(delays)):
             raise ValueError("GIF frame timing mismatch")
     return best
 
@@ -137,6 +177,8 @@ def sticker(data):
         if src.format == "GIF" and len(result) >= len(data) and max(src.size) <= MAX_EDGE:
             return data, "gif", src.size
         with Image.open(io.BytesIO(result)) as check:
+            log("gif_frames", len(frames), "->", check.n_frames,
+                "over_budget" if len(result) > GIF_GOAL else "within_budget")
             return result, "gif", check.size
 
 
@@ -327,7 +369,7 @@ class Relay:
         import fcntl
         with open("relay.lock", "a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            log("READY", self.folder, "sticker_mode", os.getenv("STICKER_COMPRESS", "1"), "gif=all_frames")
+            log("READY", self.folder, "sticker_mode", os.getenv("STICKER_COMPRESS", "1"), "gif=full_first_512KiB")
             while True:
                 for path in self.folder.iterdir():
                     try:

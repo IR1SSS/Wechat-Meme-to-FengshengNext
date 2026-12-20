@@ -1,4 +1,5 @@
 import io
+from unittest.mock import patch
 
 import pytest
 from PIL import Image, ImageDraw, ImageSequence
@@ -87,3 +88,31 @@ def test_fast_motion_retains_order():
         for i, frame in enumerate(ImageSequence.Iterator(im)):
             assert frame.info["duration"] == times[i]
             assert frame.convert("L").getpixel((round((i+0.5)*im.width/24), im.height//2)) < 40
+
+
+@pytest.mark.parametrize("extra", [-1, 0, 1])
+def test_sampling_boundary(extra):
+    from ding_relay import GIF_GOAL, _fit_frames
+    full = bytes(GIF_GOAL + extra)
+    delays = [20] * 12
+    with patch("ding_relay._encode_frames", return_value=b"smaller") as encode:
+        result, times = _fit_frames(list(range(12)), delays, 0, False, full)
+    if extra <= 0:
+        encode.assert_not_called()
+        assert result is full and times == delays
+    else:
+        encode.assert_called_once()
+        assert result == b"smaller" and 2 <= len(times) < len(delays)
+    assert sum(times) == sum(delays)
+
+
+def test_large_gif_fallback(monkeypatch):
+    import ding_relay
+    frames = [Image.new("RGB", (310, 120), (i * 10, 0, 100)) for i in range(20)]
+    buf = io.BytesIO()
+    frames[0].save(buf, "GIF", save_all=True, append_images=frames[1:], duration=20, loop=2)
+    monkeypatch.setattr(ding_relay, "GIF_GOAL", 1)
+    raw, _, _ = sticker(buf.getvalue())
+    with Image.open(io.BytesIO(raw)) as im:
+        assert 2 <= im.n_frames < 20 and im.info["loop"] == 2
+        assert sum(x.info["duration"] for x in ImageSequence.Iterator(im)) == 400

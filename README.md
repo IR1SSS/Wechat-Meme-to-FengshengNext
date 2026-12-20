@@ -1,6 +1,6 @@
 # 微信表情包转发到丰声 Next
 
-关注者给微信公众号发一张表情包，机器人把它转发到管理员指定的丰声 Next 群。支持静态图片和动态 GIF，发送时保留原文件。管理员配置一次目标群，关注者无需绑定。
+关注者给微信公众号发一张表情包，机器人把它转发到管理员指定的丰声 Next 群。支持静态图片和动态 GIF，默认对上传副本做适度压缩，原始下载文件在发送成功后清理。管理员配置一次目标群，关注者无需绑定。
 
 > **请使用专用公众号和授权群聊。** 这个项目会处理私信里的普通照片，也可能将会话标为已读。请提前告知关注者图片的去向和可见范围。建议先用测试群验证。
 
@@ -11,7 +11,7 @@ flowchart TD
     A[关注者发送图片或 GIF] --> B[公众号近期私信]
     B --> C[云端 Chrome 扩展轮巡会话]
     C --> D[按消息编号下载并去重]
-    D --> E[转发服务上传原图]
+    D --> E[处理上传副本并上传媒体]
     E --> F[应用机器人发送到指定群]
     F --> G{查询发送状态}
     G -->|SUCCESS| H[记录成功并删除下载副本]
@@ -94,6 +94,26 @@ sudo python3 wechat-next.pyz logs
 ```
 
 看到 `READY` 后，给公众号发一张新静态图和一张 GIF。确认群内能看到图片、GIF 能动，日志依次出现 `sending → pending → sent → deleted`。删除只针对服务器下载副本。按 Ctrl+C 退出日志，断开 SSH 或 noVNC 后服务继续运行。请保留云端 Chrome 和私信页。
+
+## 图片兼容与画质
+
+当前使用企业机器人图片消息 `sampleImageMsg`。丰声是否显示「存到表情」由客户端决定。压缩只改变上传文件，不改变消息类型，不能保证所有图片都可收藏。
+
+- **静态图**按比例缩到长边最多 280 像素，不放大，统一为 PNG。超过 32 KiB 时尝试调色板优化。转换 JPEG 后体积可能增大。
+- **动图**保留动画和循环设置。长边不超过 280 像素、体积不超过 192 KiB 的 GIF 直接发送。其他动图从源帧逐档优化，合并短帧的显示时间，最长边不会主动缩到 160 像素以下。若优化会变成静态图，则回退原文件。
+- **以上为软目标**，并非平台限制。异常、超出解码预算时发送原件。日志中的 `sticker` 显示输入输出字节数和输出分辨率，`original_fallback` 表示回退。原下载文件一直保留到发送状态为 SUCCESS。
+- **关闭处理**可在 `/etc/wechat-relay.env` 增加或修改一行 `STICKER_COMPRESS=0`，保存并执行 `sudo systemctl restart wechat-relay`。改为 1 可以恢复。
+
+### 已部署时仅升级转发器
+
+在最新源码目录中执行下列命令。升级器检查现有服务，安装 Pillow，运行离线自检，备份旧脚本到 `/opt/wechat-relay/ding_relay.py.previous`，再重启转发器。浏览器、登录、目标群配置和数据库均保留。建议在没有图片正在发送时操作。
+
+```bash
+sudo python3 cloud/upgrade_relay.py
+sudo journalctl -u wechat-relay -n 15 --no-pager
+```
+
+也可以在本机执行 `python3 cloud/upgrade_relay.py --bundle`，只上传生成的 `wechat-relay-update.pyz`，在服务器执行 `sudo python3 wechat-relay-update.pyz`。首次升级仍需访问 Python 包源。
 
 ## 日常维护
 

@@ -98,3 +98,37 @@ def test_replaced(case):
     relay.process(f)
     assert f.exists() and not bot.status.called
     bot.send.assert_called_once()
+
+
+def test_upload_uses_copy(case):
+    import io
+    from PIL import Image
+    relay, f, bot, clock = case
+    buf = io.BytesIO()
+    Image.new("RGB", (800, 400), "red").save(buf, "JPEG")
+    f = f.with_suffix(".jpg")
+    f.write_bytes(buf.getvalue())
+    os.utime(f, (110, 110))
+    relay.process(f)
+    content, ext = bot.upload.call_args.args
+    assert ext == "png" and Image.open(io.BytesIO(content)).size == (280, 140)
+    assert f.read_bytes() == buf.getvalue()
+    clock.return_value = 130
+    relay.process(f)
+    assert not f.exists()
+
+
+def test_disable_and_fallback(case, monkeypatch):
+    relay, f, bot, clock = case
+    monkeypatch.setenv("STICKER_COMPRESS", "0")
+    with patch("ding_relay.sticker") as convert:
+        relay.process(f)
+        convert.assert_not_called()
+    monkeypatch.setenv("STICKER_COMPRESS", "1")
+    f2 = f.with_name("124.gif")
+    f2.write_bytes(f.read_bytes())
+    os.utime(f2, (110,110))
+    with patch("ding_relay.sticker", side_effect=ValueError):
+        relay.process(f2)
+    assert bot.upload.call_count == 2
+    bot.upload.assert_called_with(f.read_bytes(), "gif")

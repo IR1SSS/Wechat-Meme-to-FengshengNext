@@ -11,8 +11,130 @@ import time
 from pathlib import Path
 
 import httpx
+from PIL import Image, ImageChops, ImageOps, ImageSequence
 
 API = "https://api.dingtalk.com/v1.0/"
+
+
+MAX_EDGE = 280
+PNG_GOAL = 32 * 1024
+GIF_GOAL = 192 * 1024
+
+
+def _png(frame):
+    """Prefer lossless PNG. A larger photo gets one palette conversion."""
+    buf = io.BytesIO()
+    frame.save(buf, "PNG", optimize=True)
+    original = buf.getvalue()
+    if len(original) <= PNG_GOAL:
+        return original
+    if frame.getchannel("A").getextrema() == (255, 255):
+        frame = frame.convert("RGB")
+    buf = io.BytesIO()
+    frame.quantize(colors=256, dither=Image.Dither.NONE).save(buf, "PNG", optimize=True)
+    return min(original, buf.getvalue(), key=len)
+
+
+def _sample(frames, delays, interval):
+    # Quantize frame start times, carrying skipped time into the previous frame.
+    images, times = [], []
+    elapsed = next_start = 0
+    for frame, delay in zip(frames, delays):
+        if elapsed >= next_start:
+            images.append(frame)
+            times.append(delay)
+            next_start = (elapsed // interval + 1) * interval
+        else:
+            times[-1] += delay
+        elapsed += delay
+    if len(images) < 2:
+        return frames, delays
+    return images, times
+
+
+def _gif(frames, delays, loop):
+    best = None
+    # Each pass uses the decoded source. Never re-compress an earlier attempt.
+    for edge, interval, colors in [(280, 50, 256), (240, 60, 192),
+                                   (208, 80, 128), (180, 90, 128), (160, 100, 96)]:
+        images, durations = _sample(frames, delays, interval)
+        # A shared palette avoids colour flicker and improves GIF delta compression.
+        strip = Image.new("RGB", (48, 48 * len(images)))
+        for i, frame in enumerate(images):
+            strip.paste(frame.convert("RGB").resize((48, 48), Image.Resampling.BOX), (0, i * 48))
+        transparent = any(im.getchannel("A").getextrema()[0] < 128 for im in images)
+        palette = strip.quantize(colors=min(colors, 255 if transparent else 256),
+                                 dither=Image.Dither.NONE)
+        output = []
+        previous = None
+        for frame in images:
+            image = frame.copy()
+            image.thumbnail((edge, edge), Image.Resampling.LANCZOS)
+            rgb = image.convert("RGB")
+            if previous is not None and not transparent and edge <= 208:
+                # Stabilize near-identical pixels in noisy GIFs using the last kept colour.
+                r, g, b = ImageChops.difference(rgb, previous).split()
+                delta = ImageChops.lighter(r, ImageChops.lighter(g, b))
+                rgb.paste(previous, mask=delta.point(lambda v: 255 if v < 16 else 0))
+            previous = rgb
+            indexed = rgb.quantize(palette=palette, dither=Image.Dither.NONE)
+            if transparent:
+                indexed.putpalette(bytes(indexed.getpalette()[:765]).ljust(768, b"\x00"))
+                indexed.paste(255, mask=image.getchannel("A").point(lambda a: 255 if a < 128 else 0))
+                indexed.info["transparency"] = 255
+            output.append(indexed)
+        buf = io.BytesIO()
+        kwargs = {} if loop is None else {"loop": loop}
+        output[0].save(buf, "GIF", save_all=True, append_images=output[1:],
+                       duration=durations, disposal=2 if any("transparency" in f.info for f in output) else 1,
+                       optimize=True, **kwargs)
+        candidate = buf.getvalue()
+        with Image.open(io.BytesIO(candidate)) as check:
+            if not check.is_animated:
+                continue
+        if best is None or len(candidate) < len(best):
+            best = candidate
+        if len(candidate) <= GIF_GOAL:
+            break
+    if not best:
+        raise ValueError("Animation would become static")
+    return best
+
+
+def sticker(data):
+    """Return upload bytes, type and dimensions. Never overwrite the download."""
+    with Image.open(io.BytesIO(data), formats=("PNG", "JPEG", "WEBP", "GIF")) as src:
+        width, height = src.size
+        if width * height > 16_000_000:
+            raise ValueError("Oversized canvas")
+        animated = getattr(src, "is_animated", False)
+        if not animated:
+            if src.format == "PNG" and max(src.size) <= MAX_EDGE and len(data) <= PNG_GOAL:
+                return data, "png", src.size
+            img = ImageOps.exif_transpose(src)
+            img.thumbnail((MAX_EDGE, MAX_EDGE), Image.Resampling.LANCZOS)
+            img = img.convert("RGBA")
+            img.info.clear()
+            return _png(img), "png", img.size
+        if src.format == "GIF" and max(src.size) <= MAX_EDGE and len(data) <= GIF_GOAL:
+            return data, "gif", src.size
+        loop = src.info.get("loop")
+        frames, delays = [], []
+        for index, frame in enumerate(ImageSequence.Iterator(src)):
+            if index >= 300 or (index+1)*width*height > 100_000_000:
+                raise ValueError("Animation decode budget exceeded")
+            if index == 0 and src.format == "PNG" and src.info.get("default_image"):
+                continue
+            image = frame.convert("RGBA")
+            image.thumbnail((MAX_EDGE, MAX_EDGE), Image.Resampling.LANCZOS)
+            image.info.clear()
+            frames.append(image)
+            delays.append(max(10, round((frame.info.get("duration") or 100)/10)*10))
+        result = _gif(frames, delays, loop)
+        if src.format == "GIF" and len(result) >= len(data) and max(src.size) <= MAX_EDGE:
+            return data, "gif", src.size
+        with Image.open(io.BytesIO(result)) as check:
+            return result, "gif", check.size
 
 
 class ApiError(Exception):
@@ -156,8 +278,17 @@ class Relay:
         if signature(path) != sig or (row and prior != digest):
             return
         if state == "upload":
+            payload = data
+            if os.getenv("STICKER_COMPRESS", "1") != "0":
+                try:
+                    payload, upload_ext, size = sticker(data)
+                    log(mid, "sticker", ext, len(data), "->", upload_ext, len(payload),
+                        f"{size[0]}x{size[1]}", "original" if payload is data else "converted")
+                    ext = upload_ext
+                except Exception as exc:
+                    log(mid, "original_fallback", type(exc).__name__)
             try:
-                media = self.bot.upload(data, ext)
+                media = self.bot.upload(payload, ext)
             except Exception as exc:
                 log(mid, "upload", str(exc) if isinstance(exc, ApiError) else type(exc).__name__)
                 self.save(mid, digest, "upload", delay=min(3600, 30*2**min(tries,7)), tries=tries+1)
@@ -193,7 +324,7 @@ class Relay:
         import fcntl
         with open("relay.lock", "a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            log("READY", self.folder)
+            log("READY", self.folder, "sticker_mode", os.getenv("STICKER_COMPRESS", "1"))
             while True:
                 for path in self.folder.iterdir():
                     try:

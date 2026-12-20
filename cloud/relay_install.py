@@ -60,7 +60,7 @@ def install(configure=False):
     os.umask(0o022)
     if not PY.exists():
         run("python3","-m","venv",ROOT/"venv")
-    run(PY,"-m","pip","install","httpx==0.28.1","websockets==15.0.1")
+    run(PY,"-m","pip","install","httpx==0.28.1","websockets==15.0.1","pillow==12.3.0")
     with zipfile.ZipFile(sys.argv[0]) as bundle:
         code = bundle.read("ding_relay.py")
     candidate = ROOT/"candidate.py"
@@ -69,7 +69,7 @@ def install(configure=False):
     cfg = {}
     if ENV.exists():
         cfg.update(line.split("=", 1) for line in ENV.read_text().splitlines()
-                   if line.startswith("DINGTALK_") and "=" in line)
+                   if line.startswith(("DINGTALK_", "STICKER_COMPRESS=")) and "=" in line)
     if configure or not ENV.exists():
         def ask(field, default):
             current = cfg.get(field, default)
@@ -102,7 +102,7 @@ def install(configure=False):
         group = ask("DINGTALK_CONVERSATION_ID", GROUP)
         if input("Confirm target "+group+" [y/N] ").strip().lower()!="y":
             sys.exit("Target not confirmed")
-        cfg = dict(DINGTALK_APP_SECRET=secret, DINGTALK_APP_KEY=key,
+        cfg.update(DINGTALK_APP_SECRET=secret, DINGTALK_APP_KEY=key,
                    DINGTALK_CONVERSATION_ID=group, DINGTALK_ROBOT_CODE=robot)
     run(PY,candidate,"--check",env={**os.environ, **cfg})
     candidate.replace(ROOT/"ding_relay.py")

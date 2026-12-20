@@ -1,5 +1,4 @@
 import io
-from unittest.mock import patch
 
 import pytest
 from PIL import Image, ImageDraw, ImageSequence
@@ -52,5 +51,39 @@ def test_large_animation_timing():
     assert len(raw) < len(buf.getvalue())
     assert min(size) >= 160
     with Image.open(io.BytesIO(raw)) as im:
-        assert im.n_frames >= 15 and im.info["loop"] == 0
-        assert sum(x.info["duration"] for x in ImageSequence.Iterator(im)) == 1500
+        assert im.n_frames == 30 and im.info["loop"] == 0
+        assert [x.info["duration"] for x in ImageSequence.Iterator(im)] == [50] * 30
+
+
+@pytest.mark.parametrize("loop", [None, 0, 3])
+def test_duplicate_frames_and_irregular_timing(loop):
+    from ding_relay import _gif
+    red = Image.new("RGBA", (280, 140), "red")
+    blue = Image.new("RGBA", red.size, "blue")
+    frames = [red, red, blue, blue, red]
+    times = [0, 10, 20, 110, 70]
+    raw = _gif(frames, times, loop)
+    with Image.open(io.BytesIO(raw)) as im:
+        assert im.info.get("loop") == loop
+        assert im.n_frames == len(times)
+        for frame, delay, expected in zip(ImageSequence.Iterator(im), times, frames, strict=True):
+            assert frame.info["duration"] == delay
+            assert frame.convert("RGBA").tobytes() == expected.tobytes()
+
+
+def test_fast_motion_retains_order():
+    frames = []
+    times = [10, 20, 30, 40] * 6
+    for i in range(len(times)):
+        im = Image.new("RGB", (480, 120), "white")
+        ImageDraw.Draw(im).rectangle((20*i, 25, 20*i+18, 100), fill="black")
+        frames.append(im)
+    buf = io.BytesIO()
+    frames[0].save(buf, "GIF", save_all=True, append_images=frames[1:], duration=times)
+    raw, ext, size = sticker(buf.getvalue())
+    assert ext == "gif" and size[0] == 280
+    with Image.open(io.BytesIO(raw)) as im:
+        assert im.n_frames == len(times)
+        for i, frame in enumerate(ImageSequence.Iterator(im)):
+            assert frame.info["duration"] == times[i]
+            assert frame.convert("L").getpixel((round((i+0.5)*im.width/24), im.height//2)) < 40

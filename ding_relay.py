@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 
 import httpx
-from PIL import Image, ImageChops, ImageOps, ImageSequence
+from PIL import GifImagePlugin, Image, ImageChops, ImageOps, ImageSequence
 
 API = "https://api.dingtalk.com/v1.0/"
 
@@ -35,69 +35,71 @@ def _png(frame):
     return min(original, buf.getvalue(), key=len)
 
 
-def _sample(frames, delays, interval):
-    # Quantize frame start times, carrying skipped time into the previous frame.
-    images, times = [], []
-    elapsed = next_start = 0
-    for frame, delay in zip(frames, delays):
-        if elapsed >= next_start:
-            images.append(frame)
-            times.append(delay)
-            next_start = (elapsed // interval + 1) * interval
-        else:
-            times[-1] += delay
-        elapsed += delay
-    if len(images) < 2:
-        return frames, delays
-    return images, times
+def _encode_frames(images, delays, loop, transparent):
+    # Pillow save_all merges identical neighbours even with optimize=False.
+    # Emit one image descriptor per source frame, including unchanged frames.
+    info = {"transparency": 255, "background": 255}
+    if loop is not None:
+        info["loop"] = loop
+    header, _ = GifImagePlugin.getheader(images[0].copy(), info=info)
+    out = io.BytesIO()
+    out.writelines(header)
+    previous = None
+    for image, delay in zip(images, delays, strict=True):
+        part, offset = image, (0, 0)
+        if previous is not None and not transparent:
+            delta = ImageChops.subtract_modulo(image, previous)
+            box = delta.getbbox() or (0, 0, 1, 1)
+            offset = box[:2]
+            part = image.crop(box)
+            unchanged = delta.crop(box).point([255] + [0] * 255, mode="L")
+            part.paste(255, mask=unchanged)
+        out.writelines(GifImagePlugin.getdata(
+            part, offset=offset, duration=delay, disposal=2 if transparent else 1,
+            transparency=255))
+        previous = image
+    out.write(b";")
+    return out.getvalue()
 
 
-def _gif(frames, delays, loop):
+def _gif(images, delays, loop):
     best = None
     # Each pass uses the decoded source. Never re-compress an earlier attempt.
-    for edge, interval, colors in [(280, 50, 256), (240, 60, 192),
-                                   (208, 80, 128), (180, 90, 128), (160, 100, 96)]:
-        images, durations = _sample(frames, delays, interval)
-        # A shared palette avoids colour flicker and improves GIF delta compression.
-        strip = Image.new("RGB", (48, 48 * len(images)))
-        for i, frame in enumerate(images):
-            strip.paste(frame.convert("RGB").resize((48, 48), Image.Resampling.BOX), (0, i * 48))
-        transparent = any(im.getchannel("A").getextrema()[0] < 128 for im in images)
-        palette = strip.quantize(colors=min(colors, 255 if transparent else 256),
-                                 dither=Image.Dither.NONE)
+    strip = Image.new("RGB", (48, 48 * len(images)))
+    for i, frame in enumerate(images):
+        strip.paste(frame.convert("RGB").resize((48, 48), Image.Resampling.BOX), (0, i * 48))
+    transparent = any(im.getchannel("A").getextrema()[0] < 128 for im in images)
+    # Palette entry 255 is reserved for transparency and unchanged pixels.
+    for edge, colors in [(280, 255), (240, 192), (208, 128), (180, 128), (160, 96)]:
+        palette = strip.quantize(colors=colors, dither=Image.Dither.NONE)
         output = []
         previous = None
         for frame in images:
             image = frame.copy()
-            image.thumbnail((edge, edge), Image.Resampling.LANCZOS)
+            resample = Image.Resampling.BILINEAR if edge <= 180 else Image.Resampling.LANCZOS
+            image.thumbnail((edge, edge), resample)
             rgb = image.convert("RGB")
             if previous is not None and not transparent and edge <= 208:
                 # Stabilize near-identical pixels in noisy GIFs using the last kept colour.
                 r, g, b = ImageChops.difference(rgb, previous).split()
                 delta = ImageChops.lighter(r, ImageChops.lighter(g, b))
-                rgb.paste(previous, mask=delta.point(lambda v: 255 if v < 16 else 0))
+                rgb.paste(previous, mask=delta.point(lambda v: 255 if v < 18 else 0))
             previous = rgb
             indexed = rgb.quantize(palette=palette, dither=Image.Dither.NONE)
+            indexed.putpalette(bytes(indexed.getpalette()[:765]).ljust(768, b"\x00"))
             if transparent:
-                indexed.putpalette(bytes(indexed.getpalette()[:765]).ljust(768, b"\x00"))
                 indexed.paste(255, mask=image.getchannel("A").point(lambda a: 255 if a < 128 else 0))
                 indexed.info["transparency"] = 255
             output.append(indexed)
-        buf = io.BytesIO()
-        kwargs = {} if loop is None else {"loop": loop}
-        output[0].save(buf, "GIF", save_all=True, append_images=output[1:],
-                       duration=durations, disposal=2 if any("transparency" in f.info for f in output) else 1,
-                       optimize=True, **kwargs)
-        candidate = buf.getvalue()
-        with Image.open(io.BytesIO(candidate)) as check:
-            if not check.is_animated:
-                continue
+        candidate = _encode_frames(output, delays, loop, transparent)
         if best is None or len(candidate) < len(best):
             best = candidate
         if len(candidate) <= GIF_GOAL:
             break
-    if not best:
-        raise ValueError("Animation would become static")
+    with Image.open(io.BytesIO(best)) as check:
+        if (check.info.get("loop") != loop or
+                [f.info.get("duration", 0) for f in ImageSequence.Iterator(check)] != delays):
+            raise ValueError("GIF frame timing mismatch")
     return best
 
 
@@ -129,7 +131,8 @@ def sticker(data):
             image.thumbnail((MAX_EDGE, MAX_EDGE), Image.Resampling.LANCZOS)
             image.info.clear()
             frames.append(image)
-            delays.append(max(10, round((frame.info.get("duration") or 100)/10)*10))
+            duration = frame.info.get("duration", 0 if src.format == "GIF" else 100)
+            delays.append(round(duration / 10) * 10)
         result = _gif(frames, delays, loop)
         if src.format == "GIF" and len(result) >= len(data) and max(src.size) <= MAX_EDGE:
             return data, "gif", src.size
@@ -324,7 +327,7 @@ class Relay:
         import fcntl
         with open("relay.lock", "a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            log("READY", self.folder, "sticker_mode", os.getenv("STICKER_COMPRESS", "1"))
+            log("READY", self.folder, "sticker_mode", os.getenv("STICKER_COMPRESS", "1"), "gif=all_frames")
             while True:
                 for path in self.folder.iterdir():
                     try:

@@ -94,8 +94,10 @@ def install():
     (ROOT/'extension').mkdir(exist_ok=True)
     for name,content in FILES.items():
         path=UNIT if name=='wechat-cloud.service' else ROOT/name
+        if name == 'extension/login.js' and not Path('/etc/wechat-login.env').exists():
+            content = '// Optional login notifications disabled'
         path.write_text(content)
-        path.chmod(0o644)
+        path.chmod(0o755 if name == 'login_host.py' else 0o644)
     run('systemctl','daemon-reload')
     run('systemctl','enable','--now','wechat-cloud')
     time.sleep(8)

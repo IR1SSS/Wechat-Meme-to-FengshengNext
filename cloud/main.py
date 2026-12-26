@@ -8,7 +8,7 @@ import zipfile
 def main():
     parser = argparse.ArgumentParser(description="微信公众号 → 丰声 Next")
     parser.add_argument("action", nargs="?", default="guide",
-                        choices=["guide", "verify", "install", "check", "configure", "logs"])
+                        choices=["guide", "verify", "install", "check", "configure", "logs", "login"])
     action = parser.parse_args().action
     with zipfile.ZipFile(sys.argv[0]) as bundle:
         if action == "guide":
@@ -31,6 +31,10 @@ def main():
         sys.exit("Run as root on Ubuntu 22.04 x86_64")
     import browser_install as browser
     import relay_install as relay
+    if action == "login":
+        from login_setup import setup
+        setup(browser.FILES)
+        return
     if action == "logs":
         subprocess.run(["journalctl","-u","wechat-relay","-n","25","-f"])
         return

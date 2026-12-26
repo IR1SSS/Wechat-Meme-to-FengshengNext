@@ -15,44 +15,51 @@ worker=worker[:worker.index('chrome.action.onClicked')]+worker[worker.index('fun
 listener=read(local/'listen.js')
 assert listener.count('    document.body.appendChild(button)')==1
 listener=listener.replace('    document.body.appendChild(button)','    document.body.appendChild(button)\n    on=true\n    due=Date.now()+interval\n    lastCount=filters()?.count||0\n    tick()')
+manifest['permissions'].append('nativeMessaging')
+manifest['content_scripts'].append(dict(matches=['https://mp.weixin.qq.com/*'],js=['login.js'],run_at='document_idle'))
 files={
  'extension/manifest.json':json.dumps(manifest,ensure_ascii=False,indent=2),
  'extension/worker.js':worker,'extension/home.js':read(cloud/'home.js'),
  'extension/boot.js':read(cloud/'boot.js').replace('/* INJECT_LISTENER */',listener),
  'run.sh':read(cloud/'run.sh'),'wechat-cloud.service':read(cloud/'wechat-cloud.service')}
+files['extension/worker.js']+='\n'+read(cloud/'login_worker.js')
+files['extension/login.js']=read(cloud/'login.js')
+for name in ('login_watch.py','login_host.py','wechat-login.service'):
+    files[name]=read(cloud/name)
 url='https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/linux64/chrome-linux64.zip'
 sha='6b10f4a9d82f26bff4c2ad4884f3ff955245de7cd8c9ec0745eee485fdd2f4eb'
 cache=root/'data/cloud-build'
 source=read(cloud/'installer.py')+f"\nURL={url!r}\nSHA={sha!r}\nFILES={files!r}\n"
 entries={'__main__.py':read(cloud/'main.py'), 'browser_install.py':source,
-         'relay_install.py':read(cloud/'relay_install.py'), 'ding_relay.py':read(root/'ding_relay.py'),
+         'login_setup.py':read(cloud/'login_setup.py'), 'relay_install.py':read(cloud/'relay_install.py'), 'ding_relay.py':read(root/'ding_relay.py'),
          'ding_probe.py':read(root/'ding_probe.py'), 'README.md':read(root/'README.md')}
 for name,code in entries.items():
     if name.endswith('.py'):
         compile(code,name,'exec')
-out=root/'wechat-next.pyz'
-tmp=out.with_suffix('.building')
-browser=cache/'offline/chrome-linux64.zip'
-digest=hashlib.sha256()
-with zipfile.ZipFile(tmp,'w') as z:
-    for name,code in entries.items():
-        z.writestr(name,code,compress_type=zipfile.ZIP_DEFLATED)
-    with z.open('chrome-linux64.zip','w') as dest:
-        def copy(src):
-            for block in iter(lambda:src.read(1048576),b''):
-                digest.update(block)
-                dest.write(block)
-        if browser.exists():
-            with browser.open('rb') as f: copy(f)
-        elif out.exists():
-            with zipfile.ZipFile(out) as old, old.open('chrome-linux64.zip') as f: copy(f)
-        else:
-            print('Downloading Chrome for Testing from Google...', flush=True)
-            with urlopen(url, timeout=90) as f: copy(f)
-if digest.hexdigest()!=sha:
-    tmp.unlink()
-    raise ValueError('Invalid Chrome archive. Check the download or provide a verified offline ZIP.')
-with zipfile.ZipFile(tmp) as z:
-    if z.testzip(): raise ValueError('Bad bundle')
-tmp.replace(out)
-print('Build OK',len(files),sha or 'TLS download')
+if __name__ == '__main__':
+    out=root/'wechat-next.pyz'
+    tmp=out.with_suffix('.building')
+    browser=cache/'offline/chrome-linux64.zip'
+    digest=hashlib.sha256()
+    with zipfile.ZipFile(tmp,'w') as z:
+        for name,code in entries.items():
+            z.writestr(name,code,compress_type=zipfile.ZIP_DEFLATED)
+        with z.open('chrome-linux64.zip','w') as dest:
+            def copy(src):
+                for block in iter(lambda:src.read(1048576),b''):
+                    digest.update(block)
+                    dest.write(block)
+            if browser.exists():
+                with browser.open('rb') as f: copy(f)
+            elif out.exists():
+                with zipfile.ZipFile(out) as old, old.open('chrome-linux64.zip') as f: copy(f)
+            else:
+                print('Downloading Chrome for Testing from Google...', flush=True)
+                with urlopen(url, timeout=90) as f: copy(f)
+    if digest.hexdigest()!=sha:
+        tmp.unlink()
+        raise ValueError('Invalid Chrome archive. Check the download or provide a verified offline ZIP.')
+    with zipfile.ZipFile(tmp) as z:
+        if z.testzip(): raise ValueError('Bad bundle')
+    tmp.replace(out)
+    print('Build OK',len(files),sha or 'TLS download')

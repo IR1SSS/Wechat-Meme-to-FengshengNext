@@ -10,7 +10,7 @@ from cloud import relay_install as installer
 def test_bundle():
     with ZipFile("wechat-next.pyz") as bundle:
         assert set(bundle.namelist()) == {"chrome-linux64.zip", "__main__.py", "README.md",
-                                          "browser_install.py", "relay_install.py",
+                                          "browser_install.py", "relay_install.py", "login_setup.py",
                                           "ding_probe.py", "ding_relay.py"}
         for name in ("README.md", "ding_probe.py", "ding_relay.py"):
             assert bundle.read(name).decode() == Path(name).read_text(encoding="utf-8-sig")
@@ -46,5 +46,6 @@ def test_extension():
     files = next(ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign)
                  and getattr(n.targets[0], "id", None) == "FILES")
     subprocess.run(["node", "tests/test_boot.cjs"], input=json.dumps(files).encode(), check=True)
+    subprocess.run(["node", "tests/test_login.cjs"], input=json.dumps(files).encode(), check=True)
     for script in ("test_switch.cjs", "test_live.cjs"):
         subprocess.run(["node", "tests/"+script], check=True)

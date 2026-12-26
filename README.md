@@ -17,6 +17,10 @@ flowchart TD
     G -->|SUCCESS| H[记录成功并删除下载副本]
     G -->|处理中| G
     G -->|失败或结果不明| I[保留文件供管理员核对]
+    C -.可选登录检查.-> J{会话过期}
+    J -->|确认过期| K[重启 Chrome 打开微信登录页]
+    K --> L[机器人单聊发送登录二维码给管理员]
+    L -->|微信扫码确认| B
 ```
 
 云端浏览器负责接收图片，Python 服务通过钉钉 OpenAPI 发送。两个服务由 systemd 管理。日常运行无需个人电脑在线，无需登录 DWS，也不需要域名或公网 Web 端口。
@@ -94,6 +98,26 @@ sudo python3 wechat-next.pyz logs
 ```
 
 看到 `READY` 后，给公众号发一张新静态图和一张 GIF。确认群内能看到图片、GIF 能动，日志依次出现 `sending → pending → sent → deleted`。删除只针对服务器下载副本。按 Ctrl+C 退出日志，断开 SSH 或 noVNC 后服务继续运行。请保留云端 Chrome 和私信页。
+
+## 5. 可选的登录过期提醒
+
+确认机器人能在本组织内单聊管理员，核实管理员的钉钉 `userId`，有些组织的工号与这个值不同。登录码可以授权服务器上的浏览器，**只发给你本人控制的管理员账号**。请在可信设备上扫码，核对公众号和登录设备后再确认。丰声会保留单聊消息，二维码也会经过钉钉媒体接口。
+
+已部署用户在服务器的仓库目录运行下列命令，无需重新下载 Chrome。新装用户也可以直接执行 `sudo python3 wechat-next.pyz login`。
+
+```bash
+git pull --ff-only
+sudo python3 cloud/login_setup.py
+sudo journalctl -fu wechat-login -n 20
+```
+
+按提示输入两次同一个 userId，保留开头的零，输入不会回显。接收人仅写入服务器的 `/etc/wechat-login.env`（root 可读写，0600）。再次执行可改接收人。安装时会重启一次云端桌面，保留浏览器资料、转发配置和去重记录。继续只留一个私信标签页。按 Ctrl+C 可退出日志。
+
+- 私信页每分钟检查一次。明确的失效响应会在 15 秒后复查，网络错误不算过期。已在线的浏览器跳回登录页时也会触发恢复。日志出现 `SESSION_EXPIRED` 后只重启 Chrome。启动时已在登录页则直接进入扫码流程。
+- 扩展只读取微信登录页的二维码图像。它通过 Chrome 本地通信和受限的 Unix 套接字交给 `wechat-login`，不写进下载目录，不经过表情包压缩，不发群。单聊和群聊共用机器人配置，轮换机器人密钥后请执行 `sudo systemctl restart wechat-login`。
+- `QR_DM_ACCEPTED` 表示接口受理，请在丰声确认收到图片。扫码并在手机上确认后，扩展从公众号首页进入私信，恢复轮巡。看到 `INBOX_ONLINE` 后发一张表情验证整个流程。微信额外要求选择账号或验证时，通过原 SSH 隧道操作。
+- 每次掉线最多尝试发送 3 次，前两次尝试后分别至少等 2 分钟和 5 分钟。同一张已受理的码不会重复发送。错过提醒时可执行 `sudo systemctl restart wechat-login` 等待新码，或通过云端桌面扫码。`LOGIN_NOTICE_ERROR` 时检查单聊权限、应用可见范围和 userId。
+- 要停用提醒，执行 `sudo systemctl disable --now wechat-login`。浏览器和群转发仍可运行。重新启用用 `sudo systemctl enable --now wechat-login`。
 
 ## 图片兼容与画质
 

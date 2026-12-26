@@ -1,0 +1,25 @@
+[Unit]
+Description=WeChat login notification for one administrator
+After=network-online.target
+Before=wechat-cloud.service
+Wants=network-online.target
+
+[Service]
+User=wxinbox
+Group=wxinbox
+RuntimeDirectory=wechat-login
+RuntimeDirectoryMode=0700
+EnvironmentFile=/etc/wechat-relay.env
+EnvironmentFile=/etc/wechat-login.env
+ExecStart=/opt/wechat-relay/venv/bin/python -B -u /opt/wechat-cloud/login_watch.py
+Restart=on-failure
+RestartSec=15
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+NoNewPrivileges=true
+UMask=0077
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

@@ -1,7 +1,7 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict')
 const files=JSON.parse(fs.readFileSync(0,'utf8'))
 const manifest=JSON.parse(files['extension/manifest.json'])
-assert.deepEqual(manifest.permissions,['downloads'])
+assert.deepEqual(manifest.permissions,['downloads','nativeMessaging'])
 assert.deepEqual(manifest.content_scripts[0].matches,['https://mp.weixin.qq.com/cgi-bin/message*'])
 const source=files['extension/boot.js']
 const origin='https://mp.weixin.qq.com'

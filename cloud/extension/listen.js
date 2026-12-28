@@ -186,11 +186,14 @@
     for(const type of ['pointerdown','keydown','wheel','input']){
       document.addEventListener(type,pause,{capture:true,passive:true,signal})
     }
-    function editing(){
-      const el=document.activeElement
-      if(el && (el.isContentEditable || el.matches('textarea,input,select,iframe'))) return true
-      return Array.from(document.querySelectorAll('.msg-sender-content textarea,.msg-sender-content [contenteditable=true],.msg-sender-content[contenteditable=true]'))
-        .some(el=>(el.value||el.textContent||'').trim() || el.querySelector('img'))
+    function pauseReason(now){
+      if(now<pauseUntil) return '操作后 '+Math.ceil((pauseUntil-now)/1000)+' 秒恢复'
+      const visible=el=>el.getClientRects().length && getComputedStyle(el).visibility!=='hidden'
+      const drafts=document.querySelectorAll('.msg-sender-content textarea,.msg-sender-content [contenteditable=true],.msg-sender-content[contenteditable=true]')
+      if(Array.from(drafts).some(el=>visible(el) &&
+          ((el.value??el.textContent??'').replace(/[\s\u200b-\u200d\ufeff]/g,'') || el.querySelector('img')))) return '存在回复草稿'
+      if(Array.from(document.querySelectorAll('[role="dialog"][aria-modal="true"]')).some(visible)) return '对话框未关闭'
+      return ''
     }
     // Refresh only the two inbox filters. Never click read-all or reload the tab.
     const interval=60000
@@ -254,7 +257,8 @@
         on=false
         return
       }
-      const paused=now<pauseUntil || editing() || !!document.querySelector('[role="dialog"][aria-modal="true"]')
+      const paused=pauseReason(now)
+      if(paused) show('轮巡暂停 · '+paused+' · 点击关闭')
       if(refreshList(now,paused)) return
       const rows=new Map()
       for(const row of document.querySelectorAll('.msg-user-item')) {
@@ -271,10 +275,7 @@
         if(!preview) todo.delete(key)
         history.set(key,stamp)
       }
-      if(paused){
-        show('轮巡暂停 · 点击关闭')
-        return
-      }
+      if(paused) return
       if(hold) {
         scan()
         const current=rows.get(hold.key)

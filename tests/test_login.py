@@ -69,3 +69,13 @@ def test_start_logged_out(tmp_path):
     state.messenger.send.assert_not_called()
     host = native_manifest("/opt/wechat-cloud/extension")
     assert len(host["allowed_origins"]) == 1 and "*" not in str(host)
+
+
+def test_probe_is_not_browser_confirmation(tmp_path):
+    state = watch.State(Mock(), tmp_path/"restart")
+    assert state.handle({"kind":"ping"})["action"] == "pong"
+    assert not (tmp_path/"browser-ready").exists()
+    assert state.handle({"kind":"page"})["action"] == "ok"
+    assert (tmp_path/"browser-ready").exists()
+    assert not state.online
+    state.messenger.send.assert_not_called()

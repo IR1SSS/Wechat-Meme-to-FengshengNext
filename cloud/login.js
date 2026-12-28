@@ -5,7 +5,22 @@
   const scan = '.login__type__container__scan'
   const qr = scan + '__qrcode'
   const visible = el => !!el?.getClientRects().length && getComputedStyle(el).visibility !== 'hidden'
-  const notify = (loginEvent, png) => chrome.runtime.sendMessage({loginEvent, png})
+  let warning
+  async function notify(loginEvent, png) {
+    const result = await chrome.runtime.sendMessage({loginEvent, png}).catch(()=>null)
+    if (!result || result.action==='unavailable') {
+      if (!warning && document.body) {
+        warning=document.createElement('div')
+        warning.style.cssText='position:fixed;left:20px;bottom:78px;z-index:2147483647;background:#80271f;color:white;padding:8px'
+        document.body.appendChild(warning)
+      }
+      if(warning) warning.textContent='登录提醒未连接 · '+(result?.reason || (result?'SOCKET':'WORKER'))
+    } else if (warning) {
+      warning.remove()
+      warning=null
+    }
+    return result
+  }
   const inbox = () => document.querySelector('.recent_main_con .left_con .list_type')
   const loginPage = () => [...document.querySelectorAll(
     scan + ', .login__type__container__account, .login__type__container__select-type__scan'
@@ -32,7 +47,7 @@
     if (Date.now() < nextLogin) return
     nextLogin = Date.now() + 10000
     const box = document.querySelector(scan)
-    const status = box?.innerText || ''
+    const status = visible(box) ? box.innerText : ''
     if (/扫码成功|确认账号登录|选择账号登录|没有可登录账号/.test(status)) return
     const result = await notify('login')
     if (result?.action !== 'ready') {
@@ -60,8 +75,11 @@
       nextLogin = Date.now() + 3000
       return
     }
-    if (!/微信扫一扫/.test(box.innerText) || !visible(box) || !loginPage()) return
-    const png = capture(box.querySelector(qr))
+    if (!visible(box) || !loginPage()) return
+    if (!/微信扫一扫/.test(box.innerText)) return notify('no_image')
+    let png
+    try { png = capture(box.querySelector(qr)) } catch { return notify('capture_failed') }
+    if (!png) return notify('no_image')
     if (png && png !== lastImage) {
       const reply = await notify('qr', png)
       if (reply?.action === 'sent') lastImage = png
@@ -89,6 +107,10 @@
     try {
       if (loginPage()) return await login()
       if (location.pathname !== '/cgi-bin/message' && !expiredDialog()) return
+      // The inbox often mounts after document_idle, while the first fetch is still pending.
+      if (!strikes && inbox() && !expiredDialog() && Date.now()-lastOnline >= 60000) {
+        if ((await notify('online'))?.action==='ok') lastOnline=Date.now()
+      }
       if (Date.now() - lastProbe < (strikes ? 15000 : 60000)) return
       lastProbe = Date.now()
       const expired = expiredDialog() || await probe()
@@ -96,14 +118,10 @@
         if (++strikes >= 2) await notify('expired')
       } else {
         strikes = 0
-        if (expired === false && inbox() && Date.now() - lastOnline >= 60000) {
-          await notify('online')
-          lastOnline = Date.now()
-        }
       }
     } catch { strikes = 0 } finally { busy = false }
   }
-  if (inbox() && !loginPage() && !expiredDialog()) notify('online').catch(() => {})
+  notify('page').catch(() => {})
   setInterval(tick, 5000)
   tick()
 })()

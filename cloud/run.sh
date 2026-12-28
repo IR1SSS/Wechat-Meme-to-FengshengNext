@@ -20,6 +20,13 @@ args=(--user-data-dir="$HOME/profile" --no-first-run --no-default-browser-check
   --disable-renderer-backgrounding --disable-backgrounding-occluded-windows
   --lang=zh-CN --start-maximized --load-extension=/opt/wechat-cloud/extension)
 flag=/run/wechat-login/restart
+host=org.wechatnext.login.json
+manifest=/etc/opt/chrome_for_testing/native-messaging-hosts/$host
+if [ -r "$manifest" ]; then
+  # Install under the actual --user-data-dir as the unprivileged browser user.
+  mkdir -p "$HOME/profile/NativeMessagingHosts"
+  install -m 600 "$manifest" "$HOME/profile/NativeMessagingHosts/$host"
+fi
 target=https://mp.weixin.qq.com/
 if [ -f "$HOME/profile/Default/Preferences" ] && [ ! -f "$flag" ]; then
   target=--restore-last-session

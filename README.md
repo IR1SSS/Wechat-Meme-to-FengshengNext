@@ -119,6 +119,19 @@ sudo journalctl -fu wechat-login -n 20
 - 每次掉线最多尝试发送 3 次，前两次尝试后分别至少等 2 分钟和 5 分钟。同一张已受理的码不会重复发送。错过提醒时可执行 `sudo systemctl restart wechat-login` 等待新码，或通过云端桌面扫码。`LOGIN_NOTICE_ERROR` 时检查单聊权限、应用可见范围和 userId。
 - 要停用提醒，执行 `sudo systemctl disable --now wechat-login`。浏览器和群转发仍可运行。重新启用用 `sudo systemctl enable --now wechat-login`。
 
+### 已开启提醒时升级浏览器扩展
+
+在仓库目录运行以下命令。保留管理员配置，只重启登录提醒服务和云端桌面，原群转发器继续运行。
+
+```bash
+git pull --ff-only && sudo python3 cloud/login_setup.py --upgrade
+sudo journalctl -u wechat-login -n 20 --no-pager
+```
+
+`HOST_OK` 表示浏览器用户能调用本地程序并连接提醒服务。`BROWSER_CONNECTED` 表示扩展已从微信页面发来消息，进入私信页后应看到 `INBOX_ONLINE`。如果只有 `LOGIN_WATCH_READY`，请检查云端桌面是否有红色提醒。HOST 表示找不到本地程序，ORIGIN 表示扩展来源不匹配，SOCKET 表示提醒服务未连接。不要发送含登录码或网址参数的截图。
+
+云端浏览器专用于接收。空回复框获得焦点时仍轮巡。手动操作后暂停 15 秒，可见弹窗或未发出的回复草稿会延长暂停，悬浮按钮会显示具体原因。
+
 ## 图片兼容与画质
 
 当前使用企业机器人图片消息 `sampleImageMsg`。丰声是否显示「存到表情」由客户端决定。压缩只改变上传文件，不改变消息类型，不能保证所有图片都可收藏。

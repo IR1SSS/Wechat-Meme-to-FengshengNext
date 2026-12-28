@@ -73,15 +73,28 @@ class State:
         self.next_send = 0
         self.last_restart = float("-inf")
         self.attempts = 0
+        self.last_stage = None
 
     def handle(self, msg):
         kind = msg["kind"]
         now = time.monotonic()
+        if kind == "ping":
+            return {"action":"pong"}
+        if kind == "page":
+            self.flag.with_name("browser-ready").touch(mode=0o600)
+            print("BROWSER_CONNECTED", flush=True)
+            return {"action":"ok"}
+        if kind in ("no_image", "capture_failed"):
+            if kind != self.last_stage:
+                print("QR_WAIT_IMAGE" if kind == "no_image" else "QR_CAPTURE_FAILED", flush=True)
+            self.last_stage = kind
+            return {"action":"ok"}
         if kind == "online":
             if not self.flag.exists() and now - self.last_restart > 10:
                 if not self.online:
                     print("INBOX_ONLINE", flush=True)
                 self.online = True
+                self.last_stage = None
                 self.recovering = False
                 self.sent.clear()
                 self.attempts = self.next_send = 0
@@ -104,6 +117,9 @@ class State:
         if now < self.next_send:
             return {"action": "wait", "wait": int(self.next_send - now) + 1}
         if kind == "login":
+            if self.last_stage is None:
+                print("LOGIN_PAGE", flush=True)
+                self.last_stage = "login"
             self.recovering = True
             return {"action": "ready"}
         if not self.recovering:
@@ -116,6 +132,7 @@ class State:
         self.next_send = now + (120 if self.attempts == 1 else 300)
         if self.attempts == MAX_NOTICES:
             print("LAST_QR_ATTEMPT", flush=True)
+        print("QR_DM_ATTEMPT", self.attempts, flush=True)
         self.messenger.send(png)
         self.sent.add(digest)
         print("QR_DM_ACCEPTED", self.attempts, flush=True)

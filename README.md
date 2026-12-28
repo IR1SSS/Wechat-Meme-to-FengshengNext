@@ -119,6 +119,19 @@ sudo journalctl -fu wechat-login -n 20
 - 每次掉线最多尝试发送 3 次，前两次尝试后分别至少等 2 分钟和 5 分钟。同一张已受理的码不会重复发送。错过提醒时可执行 `sudo systemctl restart wechat-login` 等待新码，或通过云端桌面扫码。`LOGIN_NOTICE_ERROR` 时检查单聊权限、应用可见范围和 userId。
 - 要停用提醒，执行 `sudo systemctl disable --now wechat-login`。浏览器和群转发仍可运行。重新启用用 `sudo systemctl enable --now wechat-login`。
 
+### 仅更新登录恢复时段
+
+登录恢复按北京时间周一至周五 09:30（含）至 19:00（不含）运行，不按节假日调休。其他时间仍接收在线状态，发现掉线会记录 `LOGIN_DEFERRED`，不请求重启、不授权截取二维码、不发送登录提醒。下一工作时段收到新的掉线报告后再重启并获取新码。期间手动登录成功会取消等待。正常收图和群转发全天运行。
+
+已安装登录提醒的服务器可只更新 `wechat-login`，无需重启浏览器或群转发器。
+
+```bash
+git pull --ff-only &&
+sudo install -m 0644 cloud/login_watch.py /opt/wechat-cloud/login_watch.py &&
+sudo systemctl restart wechat-login
+sudo journalctl -u wechat-login -n 5 --no-pager
+```
+
 ### 已开启提醒时升级浏览器扩展
 
 在仓库目录运行以下命令。保留管理员配置，只重启登录提醒服务和云端桌面，原群转发器继续运行。

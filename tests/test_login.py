@@ -1,5 +1,6 @@
 import base64
 import io
+from datetime import datetime
 from unittest.mock import Mock
 
 from PIL import Image
@@ -7,6 +8,51 @@ import pytest
 
 from cloud import login_watch as watch
 from cloud.login_setup import native_manifest
+
+
+@pytest.fixture(autouse=True)
+def wall_clock(monkeypatch):
+    clock = Mock(return_value=datetime(2026, 12, 28, 10, tzinfo=watch.BEIJING))
+    monkeypatch.setattr(watch, "local_now", clock)
+    return clock
+
+
+@pytest.mark.parametrize("day,hour,minute,allowed", [
+    (25,18,59,True), (25,19,0,False), (26,12,0,False),
+    (27,10,0,False), (28,9,29,False), (28,9,30,True)])
+def test_window(day, hour, minute, allowed):
+    assert watch.in_window(datetime(2026,12,day,hour,minute,tzinfo=watch.BEIJING)) is allowed
+
+
+def test_deferred_login(tmp_path, wall_clock):
+    state = watch.State(Mock(), tmp_path/"restart")
+    wall_clock.return_value = datetime(2026,12,25,19,0,tzinfo=watch.BEIJING)
+    for kind in ("expired","login","qr"):
+        assert state.handle({"kind":kind})["action"] == "wait"
+    assert not state.flag.exists()
+    state.messenger.send.assert_not_called()
+    wall_clock.return_value = datetime(2026,12,28,9,30,tzinfo=watch.BEIJING)
+    assert state.handle({"kind":"qr"})["action"] == "wait"
+    assert state.handle({"kind":"login"})["action"] == "restart"
+    assert state.flag.exists()
+
+
+def test_manual_login_cancels_deferred(tmp_path, wall_clock):
+    state = watch.State(Mock(), tmp_path/"restart")
+    wall_clock.return_value = wall_clock.return_value.replace(hour=7)
+    state.handle({"kind":"expired"})
+    state.handle({"kind":"online"})
+    wall_clock.return_value = wall_clock.return_value.replace(hour=10)
+    state.handle({"kind":"online"})
+    assert not state.deferred and not state.flag.exists()
+
+
+def test_upload_crosses_closing_time(wall_clock):
+    bot = Mock()
+    wall_clock.side_effect = [wall_clock.return_value.replace(hour=18,minute=59),
+                              wall_clock.return_value.replace(hour=19)]
+    assert watch.DirectMessage(bot, "example").send(b"image") is False
+    bot.client.post.assert_not_called()
 
 
 def picture(color):

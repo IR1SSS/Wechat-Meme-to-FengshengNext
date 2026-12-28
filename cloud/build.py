@@ -17,12 +17,15 @@ assert listener.count('    document.body.appendChild(button)')==1
 listener=listener.replace('    document.body.appendChild(button)','    document.body.appendChild(button)\n    on=true\n    due=Date.now()+interval\n    lastCount=filters()?.count||0\n    tick()')
 manifest['permissions'].append('nativeMessaging')
 manifest['content_scripts'].append(dict(matches=['https://mp.weixin.qq.com/*'],js=['login.js'],run_at='document_idle'))
+worker+='\n'+read(cloud/'login_worker.js')
+# A changed entry URL prevents an existing profile reusing an old background worker.
+entry='worker-'+hashlib.sha256(worker.encode()).hexdigest()[:12]+'.js'
+manifest.update(version='0.5.0',background={'service_worker':entry})
 files={
  'extension/manifest.json':json.dumps(manifest,ensure_ascii=False,indent=2),
- 'extension/worker.js':worker,'extension/home.js':read(cloud/'home.js'),
+ 'extension/'+entry:worker,'extension/home.js':read(cloud/'home.js'),
  'extension/boot.js':read(cloud/'boot.js').replace('/* INJECT_LISTENER */',listener),
  'run.sh':read(cloud/'run.sh'),'wechat-cloud.service':read(cloud/'wechat-cloud.service')}
-files['extension/worker.js']+='\n'+read(cloud/'login_worker.js')
 files['extension/login.js']=read(cloud/'login.js')
 for name in ('login_watch.py','login_host.py','wechat-login.service'):
     files[name]=read(cloud/name)

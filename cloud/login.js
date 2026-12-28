@@ -6,8 +6,28 @@
   const qr = scan + '__qrcode'
   const visible = el => !!el?.getClientRects().length && getComputedStyle(el).visibility !== 'hidden'
   let warning
+  function requestLogin(loginEvent,png) {
+    return new Promise(resolve=>{
+      const port=chrome.runtime.connect({name:'wechat-login-v1'})
+      let done=false
+      const finish=result=>{
+        if(done) return
+        done=true
+        clearTimeout(timer)
+        port.disconnect()
+        resolve(result)
+      }
+      const timer=setTimeout(()=>finish({action:'unavailable',reason:'TIMEOUT'}),45000)
+      port.onMessage.addListener(finish)
+      port.onDisconnect.addListener(()=>{
+        const error=chrome.runtime.lastError
+        finish({action:'unavailable',reason:error?'NO_PORT':'DISCONNECTED'})
+      })
+      port.postMessage(png ? {loginEvent,png} : {loginEvent})
+    })
+  }
   async function notify(loginEvent, png) {
-    const result = await chrome.runtime.sendMessage({loginEvent, png}).catch(()=>null)
+    const result = await requestLogin(loginEvent,png).catch(()=>null)
     if (!result || result.action==='unavailable') {
       if (!warning && document.body) {
         warning=document.createElement('div')

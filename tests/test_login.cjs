@@ -18,17 +18,33 @@ const document={
       toDataURL(){assert.equal(this.width,180);return 'data:image/png;base64,example'}}
   }
 }
-const chrome={runtime:{id:'local',onMessage:{addListener:f=>listeners.push(f)},
-  sendNativeMessage:async(host,msg)=>{native.push(msg);return {action:'sent'}},
-  sendMessage:async msg=>{messages.push(msg);return {action:({login:'ready',qr:'sent'})[msg.loginEvent]||'ok'}}}}
-vm.runInNewContext(files['extension/worker.js'],{chrome,URL})
 const sender={id:'local',tab:{id:1},frameId:0,origin,url:origin+'/'}
+let connect
+const chrome={runtime:{id:'local',onMessage:{addListener:f=>listeners.push(f)},
+  onConnect:{addListener:f=>{connect=f}},
+  sendNativeMessage(host,msg,reply){
+    assert.equal(host,'org.wechatnext.login')
+    native.push(msg)
+    reply({action:({login:'ready',qr:'sent'})[msg.kind]||'ok'})
+  },
+  connect({name}){
+    let receive,respond
+    connect({name,sender,onMessage:{addListener:f=>{receive=f}},postMessage:r=>respond(r)})
+    return {disconnect(){},onDisconnect:{addListener(){}},onMessage:{addListener:f=>{respond=f}},
+      postMessage(msg){messages.push(msg);receive(msg)}}
+  }}}
+const entry=JSON.parse(files['extension/manifest.json']).background.service_worker
+assert.match(entry,/^worker-[a-f0-9]{12}\.js$/)
+vm.runInNewContext(files['extension/'+entry],{chrome,URL})
 for(const source of [{...sender,frameId:1},{...sender,origin:'https://other.invalid'},sender]){
-  for(const f of listeners) f({loginEvent:'qr',png:'example'},source,()=>{})
+  let receive
+  connect({name:'wechat-login-v1',sender:source,onMessage:{addListener:f=>{receive=f}},postMessage(){}})
+  receive?.({loginEvent:'qr',png:'example'})
 }
 assert.equal(native.length,1)
+native.length=0
 let status=401
-vm.runInNewContext(files['extension/login.js'],{window,location,document,chrome,URL,AbortSignal,
+vm.runInNewContext(files['extension/login.js'],{window,location,document,chrome,URL,AbortSignal,setTimeout,clearTimeout,
   getComputedStyle:()=>({}),Date:{now:()=>now},setInterval:f=>{tick=f},
   fetch:async()=>{if(!status)throw Error();return {status}}})
 async function run(){
@@ -46,6 +62,7 @@ async function run(){
   login=true;location.pathname='/'
   await step();await step()
   assert.equal(messages.filter(m=>m.loginEvent==='qr').length,1)
+  assert.deepEqual(native.map(m=>m.kind),messages.map(m=>m.loginEvent))
   assert.equal(draws,2)
   box.innerText='扫码成功';await step()
   box.innerText='二维码已过期';await step()

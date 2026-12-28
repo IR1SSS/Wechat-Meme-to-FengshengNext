@@ -65,6 +65,8 @@ def setup(files, upgrade=False):
     os.umask(0o022)
     HOST.parent.mkdir(parents=True, exist_ok=True)
     write(HOST, json.dumps(native_manifest(str((ROOT/"extension").resolve()))))
+    cloud_unit = UNIT.with_name("wechat-cloud.service")
+    stop_line = "ExecStop=/bin/bash /opt/wechat-cloud/run.sh --stop"
     for name, content in files.items():
         if name == "wechat-cloud.service":
             continue
@@ -87,6 +89,11 @@ def setup(files, upgrade=False):
     ready = Path("/run/wechat-login/browser-ready")
     ready.unlink(missing_ok=True)
     control("restart", "wechat-cloud")
+    # Only the new supervisor understands --stop. Preserve any custom stop command.
+    old_unit = cloud_unit.read_text()
+    if "ExecStop=" not in old_unit and "/opt/wechat-cloud/run.sh" in old_unit:
+        write(cloud_unit, old_unit.replace("[Service]\n", "[Service]\n"+stop_line+"\n", 1))
+        control("daemon-reload")
     for _ in range(35):
         time.sleep(1)
         if ready.is_file():
@@ -94,7 +101,7 @@ def setup(files, upgrade=False):
     for unit in ("wechat-login", "wechat-cloud", "wechat-relay"):
         control("is-active", unit)
     if not ready.is_file():
-        sys.exit("BROWSER_NOT_CONNECTED: open WeChat in the cloud desktop and check the warning code")
+        sys.exit("BROWSER_NOT_CONNECTED: check the cloud desktop for a loading error or warning code")
     print("BROWSER_CONNECTED. Check browser events with journalctl -fu wechat-login")
 
 

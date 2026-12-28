@@ -18,6 +18,7 @@ ProtectHome=true
 NoNewPrivileges=true
 LimitCORE=0
 ExecStart=/usr/bin/xvfb-run -a -s "-screen 0 1440x900x24 -nolisten tcp" /bin/bash /opt/wechat-cloud/run.sh
+ExecStop=/bin/bash /opt/wechat-cloud/run.sh --stop
 Restart=always
 RestartSec=12
 TimeoutStopSec=25

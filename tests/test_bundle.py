@@ -45,6 +45,10 @@ def test_extension():
         tree = ast.parse(bundle.read("browser_install.py"))
     files = next(ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign)
                  and getattr(n.targets[0], "id", None) == "FILES")
+    launcher = files["run.sh"]
+    assert "--restore-last-session" not in launcher and "--hide-crash-restore-bubble" in launcher
+    assert '"${args[@]}" https://mp.weixin.qq.com/' in launcher
+    assert 'ExecStop=/bin/bash /opt/wechat-cloud/run.sh --stop' in files['wechat-cloud.service']
     subprocess.run(["node", "tests/test_boot.cjs"], input=json.dumps(files).encode(), check=True)
     subprocess.run(["node", "tests/test_login.cjs"], input=json.dumps(files).encode(), check=True)
     for script in ("test_switch.cjs", "test_live.cjs"):

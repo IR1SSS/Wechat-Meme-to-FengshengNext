@@ -1,7 +1,7 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict')
 const files=JSON.parse(fs.readFileSync(0,'utf8'))
 const manifest=JSON.parse(files['extension/manifest.json'])
-assert.deepEqual(manifest.permissions,['downloads','nativeMessaging'])
+assert.deepEqual(manifest.permissions,['downloads','nativeMessaging','alarms','storage'])
 assert.deepEqual(manifest.content_scripts[0].matches,['https://mp.weixin.qq.com/cgi-bin/message*'])
 const source=files['extension/boot.js']
 const origin='https://mp.weixin.qq.com'
@@ -16,10 +16,15 @@ const document={
   createElement(){return {style:{},addEventListener(){},remove(){}}}
 }
 const window={};window.top=window
-const env=vm.createContext({document,window,location:{origin,href:origin+'/cgi-bin/message'},AbortController,URL,
+let ping
+const chrome={runtime:{id:'local',onMessage:{addListener:f=>{ping=f}}}}
+const env=vm.createContext({document,window,chrome,location:{origin,href:origin+'/cgi-bin/message'},AbortController,URL,
   setInterval(f,ms){if(ms===1500) periodic=f;return ms},clearInterval(){},
   setTimeout(f,ms){waited=ms===15000},clearTimeout(){},MutationObserver:class{observe(){}disconnect(){}}})
 vm.runInContext(source,env)
+let alive=false
+ping({inboxPing:true},{id:'local'},response=>{alive=response.alive})
+assert(alive)
 assert.equal(clicks,0)
 ready=true
 periodic()

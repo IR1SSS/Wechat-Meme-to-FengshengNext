@@ -130,6 +130,7 @@
       if(!res.ok || !/text\/html/i.test(res.headers.get('content-type')||'')) throw Error()
       const rows=records(await res.text())
       if(!rows.size) throw Error()
+      globalThis.wechatInboxSuccessAt=Date.now()
       accept(rows)
       failures=0
     } catch {

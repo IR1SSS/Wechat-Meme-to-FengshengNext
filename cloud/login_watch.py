@@ -98,6 +98,9 @@ class State:
         now = time.monotonic()
         if kind == "ping":
             return {"action":"pong"}
+        if kind in ("tab_reload", "tab_limit", "tab_error"):
+            print(kind.upper(), flush=True)
+            return {"action":"ok"}
         if kind == "page":
             self.flag.with_name("browser-ready").touch(mode=0o600)
             print("BROWSER_CONNECTED", flush=True)

@@ -15,12 +15,14 @@ worker=worker[:worker.index('chrome.action.onClicked')]+worker[worker.index('fun
 listener=read(local/'listen.js')
 assert listener.count('    document.body.appendChild(button)')==1
 listener=listener.replace('    document.body.appendChild(button)','    document.body.appendChild(button)\n    on=true\n    due=Date.now()+interval\n    lastCount=filters()?.count||0\n    tick()')
-manifest['permissions'].append('nativeMessaging')
+manifest['permissions'].extend(['nativeMessaging','alarms','storage'])
+manifest['host_permissions']=['https://mp.weixin.qq.com/*']
 manifest['content_scripts'].append(dict(matches=['https://mp.weixin.qq.com/*'],js=['login.js'],run_at='document_idle'))
 worker+='\n'+read(cloud/'login_worker.js')
+worker+='\n'+read(cloud/'tab_watch.js')
 # A changed entry URL prevents an existing profile reusing an old background worker.
 entry='worker-'+hashlib.sha256(worker.encode()).hexdigest()[:12]+'.js'
-manifest.update(version='0.5.0',background={'service_worker':entry})
+manifest.update(version='0.5.1',background={'service_worker':entry})
 files={
  'extension/manifest.json':json.dumps(manifest,ensure_ascii=False,indent=2),
  'extension/'+entry:worker,'extension/home.js':read(cloud/'home.js'),

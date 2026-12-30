@@ -128,12 +128,20 @@
       if (loginPage()) return await login()
       if (location.pathname !== '/cgi-bin/message' && !expiredDialog()) return
       // The inbox often mounts after document_idle, while the first fetch is still pending.
-      if (!strikes && inbox() && !expiredDialog() && Date.now()-lastOnline >= 60000) {
-        if ((await notify('online'))?.action==='ok') lastOnline=Date.now()
+      const dialog=expiredDialog()
+      if (!strikes && inbox() && !dialog && Date.now()-lastOnline >= 60000) {
+        lastOnline=Date.now()
+        await notify('online')
+      }
+      // Reuse a successful list poll in the same extension world, never its contents.
+      const age=Date.now()-globalThis.wechatInboxSuccessAt
+      if (!dialog && age>=0 && age<30000) {
+        strikes=0
+        return
       }
       if (Date.now() - lastProbe < (strikes ? 15000 : 60000)) return
       lastProbe = Date.now()
-      const expired = expiredDialog() || await probe()
+      const expired = dialog || await probe()
       if (expired === true) {
         if (++strikes >= 2) await notify('expired')
       } else {

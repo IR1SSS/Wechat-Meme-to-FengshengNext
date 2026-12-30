@@ -20,7 +20,7 @@ const document={
 }
 const sender={id:'local',tab:{id:1},frameId:0,origin,url:origin+'/'}
 let connect
-const chrome={runtime:{id:'local',onMessage:{addListener:f=>listeners.push(f)},
+const chrome={alarms:{onAlarm:{addListener(){}},get:async()=>({})},runtime:{id:'local',onMessage:{addListener:f=>listeners.push(f)},
   onConnect:{addListener:f=>{connect=f}},
   sendNativeMessage(host,msg,reply){
     assert.equal(host,'org.wechatnext.login')
@@ -43,10 +43,11 @@ for(const source of [{...sender,frameId:1},{...sender,origin:'https://other.inva
 }
 assert.equal(native.length,1)
 native.length=0
-let status=401
-vm.runInNewContext(files['extension/login.js'],{window,location,document,chrome,URL,AbortSignal,setTimeout,clearTimeout,
+let status=401,fetches=0
+const context={window,location,document,chrome,URL,AbortSignal,setTimeout,clearTimeout,
   getComputedStyle:()=>({}),Date:{now:()=>now},setInterval:f=>{tick=f},
-  fetch:async()=>{if(!status)throw Error();return {status}}})
+  fetch:async()=>{fetches++;if(!status)throw Error();return {status}}}
+vm.runInNewContext(files['extension/login.js'],context)
 async function run(){
   await new Promise(resolve=>setImmediate(resolve))
   async function step(){now+=60000;await tick()}
@@ -55,6 +56,10 @@ async function run(){
   status=0;await step()
   mounted=true;now+=5000;await tick()
   assert.equal(messages.at(-1).loginEvent,'online')
+  const before=fetches
+  context.wechatInboxSuccessAt=now+60000
+  await step()
+  assert.equal(fetches,before)
   status=401;await step()
   assert(!messages.some(m=>m.loginEvent==='expired'))
   await step()

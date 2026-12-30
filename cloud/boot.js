@@ -1,6 +1,10 @@
 /* Only the dedicated server profile loads this entry point. */
 (() => {
   if (location.origin !== 'https://mp.weixin.qq.com' || window !== window.top) return
+  // A paused switcher or an empty inbox is still a responsive renderer.
+  chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
+    if(sender.id===chrome.runtime.id && msg?.inboxPing===true) reply({alive:true})
+  })
   let started=false
   function init(){
     if (started || !document.querySelector('.recent_main_con .left_con .list_type') ||

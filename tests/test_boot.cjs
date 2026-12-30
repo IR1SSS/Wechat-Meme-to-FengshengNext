@@ -5,6 +5,7 @@ assert.deepEqual(manifest.permissions,['downloads','nativeMessaging','alarms','s
 assert.deepEqual(manifest.content_scripts[0].matches,['https://mp.weixin.qq.com/cgi-bin/message*'])
 const source=files['extension/boot.js']
 const origin='https://mp.weixin.qq.com'
+const now=Date.parse("2026-12-28T10:00:00+08:00")
 let clicks=0,periodic,ready=false,button,waited=false
 const row={getClientRects:()=>[{}],classList:{contains:()=>false},isConnected:true,
 querySelector(q){if(q==='.user-info__name')return {textContent:'test'}; if(q==='.user-msg-image.in-msg-user')return {}},
@@ -18,9 +19,9 @@ const document={
 const window={};window.top=window
 let ping
 const chrome={runtime:{id:'local',onMessage:{addListener:f=>{ping=f}}}}
-const env=vm.createContext({document,window,chrome,location:{origin,href:origin+'/cgi-bin/message'},AbortController,URL,
+const env=vm.createContext({document,window,chrome,Date:{now:()=>now},location:{origin,href:origin+'/cgi-bin/message'},AbortController,URL,
   setInterval(f,ms){if(ms===1500) periodic=f;return ms},clearInterval(){},
-  setTimeout(f,ms){waited=ms===15000},clearTimeout(){},MutationObserver:class{observe(){}disconnect(){}}})
+  setTimeout(f,ms){if(ms===30000)waited=true},clearTimeout(){},MutationObserver:class{observe(){}disconnect(){}}})
 vm.runInContext(source,env)
 let alive=false
 ping({inboxPing:true},{id:'local'},response=>{alive=response.alive})

@@ -3,7 +3,7 @@ const files=JSON.parse(fs.readFileSync(0,'utf8'))
 const origin='https://mp.weixin.qq.com', window={}
 window.top=window
 const messages=[], listeners=[], native=[]
-let tick,now=0,login=false,mounted=false,draws=0,refreshed=0
+let delay,tick,now=Date.parse("2026-12-28T10:00:00+08:00"),login=false,mounted=false,draws=0,refreshed=0
 const location={origin,pathname:'/cgi-bin/message',href:origin+'/cgi-bin/message'}
 const visible={getClientRects:()=>[1]}
 const img={...visible,complete:true,naturalWidth:180,naturalHeight:180,src:origin+'/qr'}
@@ -44,7 +44,7 @@ for(const source of [{...sender,frameId:1},{...sender,origin:'https://other.inva
 assert.equal(native.length,1)
 native.length=0
 let status=401,fetches=0
-const context={window,location,document,chrome,URL,AbortSignal,setTimeout,clearTimeout,
+const context={window,location,document,chrome,URL,AbortSignal,setTimeout(f,ms){if(f.name==="tick"){tick=f;delay=ms;return}return setTimeout(f,ms)},clearTimeout,
   getComputedStyle:()=>({}),Date:{now:()=>now},setInterval:f=>{tick=f},
   fetch:async()=>{fetches++;if(!status)throw Error();return {status}}}
 vm.runInNewContext(files['extension/login.js'],context)
@@ -53,7 +53,8 @@ async function run(){
   async function step(){now+=60000;await tick()}
   assert.equal(messages[0].loginEvent,'page')
   assert(!messages.some(m=>m.loginEvent==='online'))
-  status=0;await step()
+  assert.equal(delay,60000)
+  status=0;now+=300000;await tick()
   mounted=true;now+=5000;await tick()
   assert.equal(messages.at(-1).loginEvent,'online')
   const before=fetches
@@ -61,11 +62,15 @@ async function run(){
   await step()
   assert.equal(fetches,before)
   status=401;await step()
+  assert.equal(fetches,before)
+  now+=300000;await tick()
   assert(!messages.some(m=>m.loginEvent==='expired'))
-  await step()
+  now+=300000;await tick()
   assert.equal(messages.at(-1).loginEvent,'expired')
   login=true;location.pathname='/'
-  await step();await step()
+  await step()
+  assert.equal(delay,10000)
+  now+=delay;await tick()
   assert.equal(messages.filter(m=>m.loginEvent==='qr').length,1)
   assert.deepEqual(native.map(m=>m.kind),messages.map(m=>m.loginEvent))
   assert.equal(draws,2)

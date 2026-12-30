@@ -52,5 +52,5 @@ def test_extension():
     subprocess.run(["node", "tests/test_boot.cjs"], input=json.dumps(files).encode(), check=True)
     subprocess.run(["node", "tests/test_login.cjs"], input=json.dumps(files).encode(), check=True)
     subprocess.run(["node", "tests/test_watch.cjs"], input=json.dumps(files).encode(), check=True)
-    for script in ("test_switch.cjs", "test_live.cjs"):
+    for script in ("test_switch.cjs", "test_live.cjs", "test_schedule.cjs"):
         subprocess.run(["node", "tests/"+script], check=True)

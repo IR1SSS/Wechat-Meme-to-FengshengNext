@@ -11,7 +11,7 @@
   const baseline=new Set()
   const seen=new Set(), waiting=new Map(), pending=[], busy=new Set(), attempts=new Map()
   const stopped=()=>ctrl.signal.aborted
-  let sample,active=0,scanTimer,pollTimer,failures=0,initialized=false
+  let sample,active=0,scanTimer,pollTimer,initialized=false
 
   function records(html) {
     const rows=new Map()
@@ -122,6 +122,11 @@
     if(rows.size) initialized=true
     flush()
   }
+  function schedulePoll(){
+    const now=Date.now()
+    const delay=globalThis.wxNext ? globalThis.wxNext(now,'poll')-now : 15000
+    pollTimer=setTimeout(poll,delay)
+  }
   async function poll() {
     if(stopped()) return
     if(location.href.split('#')[0]!==page.split('#')[0]) {status('STOP','页面已切换，请重新开启');globalThis.stopWeChatGif?.();return}
@@ -132,13 +137,11 @@
       if(!rows.size) throw Error()
       globalThis.wechatInboxSuccessAt=Date.now()
       accept(rows)
-      failures=0
     } catch {
       if(stopped()) return
-      failures++
       status('LIST','未取得消息列表。仍监听当前对话，请检查登录和消息页')
     }
-    if(!stopped()) pollTimer=setTimeout(poll,Math.min(120000,15000*2**Math.min(3,failures)))
+    if(!stopped()) schedulePoll()
   }
   scan(true)
   accept(records(Array.from(document.scripts||[],s=>s.textContent).join('\n')))
@@ -146,7 +149,7 @@
     if(!scanTimer) scanTimer=setTimeout(()=>{scanTimer=null;scan()},150)
   })
   observer.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['src','class']})
-  pollTimer=setTimeout(poll,15000)
+  schedulePoll()
   globalThis.stopWeChatGif=()=>{
     observer.disconnect()
     clearTimeout(scanTimer)
@@ -197,8 +200,9 @@
       return ''
     }
     // Refresh only the two inbox filters. Never click read-all or reload the tab.
-    const interval=60000
-    let due=0,refresh=null,settle=0,mode='',lastCount=0
+    const deadline=globalThis.wxNext || ((now,key)=>now+(key==='refresh'?60000:1000))
+    let listDue=0,rows=new Map(),timer
+    let due=0,refresh=null,settle=0,mode=''
     function filters(){
       const list=document.querySelector('.recent_main_con .left_con')
       if(!list) return
@@ -207,7 +211,7 @@
       const all=tab('全部'), unread=tab('未读')
       if(!all || !unread || all.classList.contains('list_type_select')===unread.classList.contains('list_type_select')) return
       const selected=all.classList.contains('list_type_select')?'全部':'未读'
-      return {selected,all,unread,count:Number(list.getAttribute('newmsgcount'))||0}
+      return {selected,all,unread}
     }
     function goBack(tabs){
       if(refresh && tabs && tabs.selected!==refresh.original){
@@ -237,21 +241,31 @@
           return true
         }
         refresh=null
+        listDue=0
         settle=now+2000
       }
       if(now<settle) return true
       if(!tabs || paused || hold || busy.size || now<notBefore) return false
-      if(tabs.count>lastCount && lastCount>=0) due=Math.min(due,now)
       if(now<due || (todo.size && now<due+15000)) return false
-      lastCount=tabs.count
-      due=now+interval
+      due=deadline(now,'refresh')
       refresh={original:mode,until:now+2000,deadline:now+10000,returned:false}
       show('刷新私信列表中 · 点击关闭')
       ;(mode==='全部'?tabs.unread:tabs.all).click()
       return true
     }
-    function tick() {
+    function tick(){
+      clearTimeout(timer)
       if(!on || stopped()) return
+      try { processQueue() } finally {
+        if(on && !stopped()){
+          const now=Date.now()
+          const pending=refresh || now<settle || ((hold || todo.size) && !pauseReason(now))
+          const wake=pending ? 1000 : Math.max(1000,Math.min(listDue,due>now?due:Infinity)-now)
+          timer=setTimeout(tick,wake)
+        }
+      }
+    }
+    function processQueue() {
       const now=Date.now()
       if(location.href.split('#')[0]!==page.split('#')[0]){
         show('页面已改变，请重新开启插件')
@@ -261,20 +275,23 @@
       const paused=pauseReason(now)
       if(paused) show('轮巡暂停 · '+paused+' · 点击关闭')
       if(refreshList(now,paused)) return
-      const rows=new Map()
-      for(const row of document.querySelectorAll('.msg-user-item')) {
-        if(!row.getClientRects().length) continue
-        const preview=row.querySelector('.user-msg-image.in-msg-user')
-        const key=JSON.stringify([row.querySelector('.user-info__avatar_img')?.src||'',row.querySelector('.user-info__name')?.textContent||''])
-        if(key==='["",""]') continue
-        if(rows.has(key)){rows.set(key,null);continue}
-        rows.set(key,row)
-        const stamp=JSON.stringify([row.querySelector('.user-info__time')?.textContent,
-          !!preview,row.querySelector('[class*="unread"],[class*="badge"],[class*="red-dot"]')?.textContent??null])
-        if(preview && (stamp!==history.get(key) || changed.has(row))) todo.add(key)
-        changed.delete(row)
-        if(!preview) todo.delete(key)
-        history.set(key,stamp)
+      if(now>=listDue){
+        listDue=deadline(now,'list')
+        rows=new Map()
+        for(const row of document.querySelectorAll('.msg-user-item')) {
+          if(!row.getClientRects().length) continue
+          const preview=row.querySelector('.user-msg-image.in-msg-user')
+          const key=JSON.stringify([row.querySelector('.user-info__avatar_img')?.src||'',row.querySelector('.user-info__name')?.textContent||''])
+          if(key==='["",""]') continue
+          if(rows.has(key)){rows.set(key,null);continue}
+          rows.set(key,row)
+          const stamp=JSON.stringify([row.querySelector('.user-info__time')?.textContent,
+            !!preview,row.querySelector('[class*="unread"],[class*="badge"],[class*="red-dot"]')?.textContent??null])
+          if(preview && (stamp!==history.get(key) || changed.has(row))) todo.add(key)
+          changed.delete(row)
+          if(!preview) todo.delete(key)
+          history.set(key,stamp)
+        }
       }
       if(paused) return
       if(hold) {
@@ -303,10 +320,11 @@
     button.addEventListener('click',e=>{
       if(!e.isTrusted) return
       if(on) goBack(filters())
+      clearTimeout(timer)
       on=!on
-      due=Date.now()+interval
+      due=deadline(Date.now(),'refresh')
       settle=0
-      lastCount=filters()?.count||0
+      listDue=0
       history.clear()
       todo.clear()
       hold=null
@@ -316,8 +334,7 @@
       else show('开启会话轮巡（可能标为已读）')
     },{signal})
     document.body.appendChild(button)
-    const timer=setInterval(tick,1000)
-    signal.addEventListener('abort',()=>{clearInterval(timer);updates.disconnect();goBack(filters());button.remove()},{once:true})
+    signal.addEventListener('abort',()=>{clearTimeout(timer);updates.disconnect();goBack(filters());button.remove()},{once:true})
   }
   if(document.createElement) installSwitcher()
 

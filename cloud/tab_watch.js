@@ -32,7 +32,7 @@
       if (state.missed) await save({})
       return
     }
-    if (state.id!==tab.id || !state.missed || now-state.missed>180000) {
+    if (state.id!==tab.id || !state.missed || now-state.missed>75*60000) {
       await save({id:tab.id,missed:now})
       return
     }
@@ -50,13 +50,19 @@
     await chrome.tabs.reload(tab.id)
     report('tab_reload')
   }
+  function schedule(now){
+    return chrome.alarms.create(name,{when:wxNext(now,'health')})
+  }
   chrome.alarms.onAlarm.addListener(async alarm=>{
     if (alarm.name!==name || running) return
     running=true
-    try { await check() } catch { report('tab_error') } finally { running=false }
+    try {
+      await schedule(Date.now())
+      await check()
+    } catch { report('tab_error') } finally { running=false }
   })
-  // Recreate only a missing alarm; waking the worker must not postpone the next check.
+  // Preserve the deadline across worker sleeps. Replace legacy periodic alarms.
   chrome.alarms.get(name).then(alarm=>{
-    if (!alarm) return chrome.alarms.create(name,{periodInMinutes:1})
+    if (!alarm || alarm.periodInMinutes) return schedule(Date.now())
   }).catch(()=>report('tab_error'))
 })()

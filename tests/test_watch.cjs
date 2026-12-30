@@ -4,7 +4,7 @@ const manifest=JSON.parse(files['extension/manifest.json'])
 const worker=files['extension/'+manifest.background.service_worker]
 const origin='https://mp.weixin.qq.com'
 assert.deepEqual(manifest.host_permissions,[origin+'/*'])
-let now=0,check,alarm,alive=true,loads=0
+let now=Date.parse("2026-12-28T10:00:00+08:00"),check,alarm,alive=true,loads=0
 const state={},logs=[]
 const tab={id:10,url:origin+'/cgi-bin/message?token=example',status:'complete'}
 const chrome={
@@ -19,7 +19,7 @@ const start=()=>vm.runInNewContext(worker,{chrome,URL,Date:{now:()=>now},setTime
 async function run(){
   start()
   await new Promise(resolve=>setImmediate(resolve))
-  assert.equal(alarm.periodInMinutes,1)
+  assert.equal(alarm.when-now,60000)
   const step=async()=>{now+=60000;await check(alarm)}
   await step()
   alive=false;await step()
@@ -38,5 +38,11 @@ async function run(){
   assert(!JSON.stringify(state).includes('token'))
   now+=1800000;await step();await step()
   assert.equal(loads,4)
+  now=Date.parse('2026-12-28T20:00:00+08:00')
+  await check(alarm)
+  assert.equal(alarm.when-now,3600000)
+  now=alarm.when
+  await check(alarm)
+  assert.equal(loads,5)
 }
 run().catch(e=>{console.error(e);process.exitCode=1})

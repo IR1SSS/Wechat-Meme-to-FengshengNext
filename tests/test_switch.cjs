@@ -1,7 +1,7 @@
 const vm=require('node:vm'), fs=require('node:fs'), assert=require('node:assert/strict')
 const src=fs.readFileSync('cloud/extension/listen.js','utf8')
 const root='https://mp.weixin.qq.com'
-let now=0,tick,click,pause,selected=0,removed=false,scanCount=0
+let now=Date.parse("2026-12-28T10:00:00+08:00"),tick=()=>{},click,pause,selected=0,removed=false,scanCount=0
 const calls=[]
 const rows=[0,1,2,3].map(n=>({
  isConnected:true, classList:{contains:()=>selected===n},
@@ -18,11 +18,14 @@ const modal={getClientRects:()=>[]}
 const doc={body:{appendChild(){}},createElement:()=>({style:{},addEventListener(t,f){click=f},remove(){removed=true}}),
  querySelector:()=>null,querySelectorAll:q=>q==='.msg-user-item'?rows:q==='imgs'?[{mid:String(selected)}]:q.startsWith('.msg-sender')?[draft]:[modal],
  addEventListener(t,f){if(t==='pointerdown')pause=f}}
+const settings={}
+vm.runInNewContext(fs.readFileSync('cloud/schedule.js','utf8'),settings)
+const wxNext=settings.wxNext
 const ctrl=new AbortController()
 vm.runInNewContext(src.slice(src.indexOf('  function installSwitcher'),src.indexOf('  return sample?')),{
  document:doc,ctrl,getComputedStyle:()=>({}),MutationObserver:class{observe(){}disconnect(){}},Date:{now:()=>now},
  stopped:()=>false,location:{href:root},page:root,busy:new Set(),selector:'imgs',identify:x=>x,
- setInterval(f){tick=f},clearInterval(){},scan(){scanCount++}
+ wxNext,setTimeout(f){tick=f},clearTimeout(){},scan(){scanCount++}
 })
 tick();click({isTrusted:false});assert.equal(calls.length,0)
 click({isTrusted:true});assert.deepEqual(calls,[1])
@@ -47,11 +50,11 @@ const ctrl2=new AbortController()
 vm.runInNewContext(src.slice(src.indexOf('  function installSwitcher'),src.indexOf('  return sample?')),{
  document:doc,ctrl:ctrl2,getComputedStyle:()=>({}),MutationObserver:class{observe(){}disconnect(){}},Date:{now:()=>now},
  stopped:()=>false,location:{href:root},page:root,busy:new Set(),selector:'imgs',identify:x=>x,
- setInterval(f){tick=f},clearInterval(){},scan(){scanCount++}
+ wxNext,setTimeout(f){tick=f},clearTimeout(){},scan(){scanCount++}
 })
 const advance=n=>{while(n--){now+=1000;tick()}}
 click({isTrusted:true})
-advance(59)
+advance(179)
 assert.deepEqual(changes,[])
 doc.activeElement=draft;draft.textContent='draft'
 advance(3)
@@ -68,12 +71,14 @@ advance(4)
 assert.equal(calls.at(-1),4)
 advance(10)
 filter='未读'
-advance(60)
+advance(180)
 assert.deepEqual(changes,['未读','全部','全部','未读'])
 count=1
 advance(1)
+assert.equal(changes.length,4)
+advance(163)
 assert.equal(filter,'全部')
 click({isTrusted:true})
 assert.equal(filter,'未读')
 ctrl2.abort()
-console.log('PASS: both filters restored, draft pause, new contact, early refresh and cancellation')
+console.log('PASS: both filters restored, draft pause, new contact, no early refresh and cancellation')

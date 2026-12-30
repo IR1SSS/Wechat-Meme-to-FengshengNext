@@ -61,11 +61,10 @@
     return canvas.toDataURL('image/png').split(',')[1]
   }
 
-  let busy = false, strikes = 0, lastProbe = -Infinity, lastRefresh = -Infinity
-  let nextLogin = 0, lastOnline = -Infinity, lastImage = null
+  let busy = false, strikes = 0, probeDue = 0, lastRefresh = -Infinity
+  let nextLogin = 0, onlineDue = 0, lastImage = null
   async function login() {
     if (Date.now() < nextLogin) return
-    nextLogin = Date.now() + 10000
     const box = document.querySelector(scan)
     const status = visible(box) ? box.innerText : ''
     if (/扫码成功|确认账号登录|选择账号登录|没有可登录账号/.test(status)) return
@@ -77,7 +76,6 @@
     if (!visible(box)) {
       const swap = document.querySelector('.login__type__container__select-type__scan')
       if (visible(swap)) swap.click()
-      nextLogin = Date.now() + 3000
       return
     }
     if (/二维码已过期|二维码加载失败|登录失败/.test(status)) {
@@ -85,14 +83,12 @@
       if (refresh && Date.now() - lastRefresh > 30000) {
         lastRefresh = Date.now()
         refresh.click()
-        nextLogin = Date.now() + 3000
       }
       return
     }
     const manual = [...box.querySelectorAll('a')].find(a => visible(a) && a.innerText.trim() === '扫码登录')
     if (manual && !visible(box.querySelector(qr))) {
       manual.click()
-      nextLogin = Date.now() + 3000
       return
     }
     if (!visible(box) || !loginPage()) return
@@ -123,33 +119,38 @@
 
   async function tick() {
     if (busy) return
-    busy = true
+    busy=true
+    const now=Date.now()
+    let task='login'
     try {
-      if (loginPage()) return await login()
-      if (location.pathname !== '/cgi-bin/message' && !expiredDialog()) return
-      // The inbox often mounts after document_idle, while the first fetch is still pending.
+      if (loginPage()) {
+        task='qr'
+        return await login()
+      }
       const dialog=expiredDialog()
-      if (!strikes && inbox() && !dialog && Date.now()-lastOnline >= 60000) {
-        lastOnline=Date.now()
+      if (location.pathname!=='/cgi-bin/message' && !dialog) return
+      if (!strikes && inbox() && !dialog && now>=onlineDue) {
+        onlineDue=wxNext(now,'login')
         await notify('online')
       }
-      // Reuse a successful list poll in the same extension world, never its contents.
-      const age=Date.now()-globalThis.wechatInboxSuccessAt
+      const age=now-globalThis.wechatInboxSuccessAt
       if (!dialog && age>=0 && age<30000) {
         strikes=0
         return
       }
-      if (Date.now() - lastProbe < (strikes ? 15000 : 60000)) return
-      lastProbe = Date.now()
-      const expired = dialog || await probe()
-      if (expired === true) {
-        if (++strikes >= 2) await notify('expired')
+      if (!dialog && now<probeDue) return
+      if (!dialog) probeDue=wxNext(now,'probe')
+      const expired=dialog || await probe()
+      if (expired===true) {
+        if (++strikes>=2) await notify('expired')
       } else {
-        strikes = 0
+        strikes=0
       }
-    } catch { strikes = 0 } finally { busy = false }
+    } catch { strikes=0 } finally {
+      busy=false
+      setTimeout(tick,Math.max(1,wxNext(now,task)-Date.now()))
+    }
   }
   notify('page').catch(() => {})
-  setInterval(tick, 5000)
   tick()
 })()

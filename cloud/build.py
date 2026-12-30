@@ -10,11 +10,12 @@ manifest=json.loads(read(local/'manifest.json'))
 manifest.update(name='微信表情包 · 云端接收',description='在专用云端浏览器的公众号私信页自动启动下载和会话轮巡，可能标记消息已读。',permissions=['downloads'],content_scripts=[dict(matches=['https://mp.weixin.qq.com/cgi-bin/message*'],js=['boot.js'],run_at='document_idle')],background={'service_worker':'worker.js'})
 manifest['content_scripts'].append(dict(matches=['https://mp.weixin.qq.com/cgi-bin/home*'],js=['home.js'],run_at='document_idle'))
 manifest['action']={'default_title':'私信页自动运行，点击页面轮巡按钮可暂停切换'}
-worker=read(local/'worker.js')
+schedule=read(cloud/'schedule.js')+';\n'
+worker=schedule+read(local/'worker.js')
 worker=worker[:worker.index('chrome.action.onClicked')]+worker[worker.index('function format'):]
 listener=read(local/'listen.js')
 assert listener.count('    document.body.appendChild(button)')==1
-listener=listener.replace('    document.body.appendChild(button)','    document.body.appendChild(button)\n    on=true\n    due=Date.now()+interval\n    lastCount=filters()?.count||0\n    tick()')
+listener=listener.replace('    document.body.appendChild(button)','    document.body.appendChild(button)\n    on=true\n    due=deadline(Date.now(),\'refresh\')\n    tick()')
 manifest['permissions'].extend(['nativeMessaging','alarms','storage'])
 manifest['host_permissions']=['https://mp.weixin.qq.com/*']
 manifest['content_scripts'].append(dict(matches=['https://mp.weixin.qq.com/*'],js=['login.js'],run_at='document_idle'))
@@ -22,13 +23,13 @@ worker+='\n'+read(cloud/'login_worker.js')
 worker+='\n'+read(cloud/'tab_watch.js')
 # A changed entry URL prevents an existing profile reusing an old background worker.
 entry='worker-'+hashlib.sha256(worker.encode()).hexdigest()[:12]+'.js'
-manifest.update(version='0.5.1',background={'service_worker':entry})
+manifest.update(version='0.5.2',background={'service_worker':entry})
 files={
  'extension/manifest.json':json.dumps(manifest,ensure_ascii=False,indent=2),
  'extension/'+entry:worker,'extension/home.js':read(cloud/'home.js'),
- 'extension/boot.js':read(cloud/'boot.js').replace('/* INJECT_LISTENER */',listener),
+ 'extension/boot.js':schedule+read(cloud/'boot.js').replace('/* INJECT_LISTENER */',listener),
  'run.sh':read(cloud/'run.sh'),'wechat-cloud.service':read(cloud/'wechat-cloud.service')}
-files['extension/login.js']=read(cloud/'login.js')
+files['extension/login.js']=schedule+read(cloud/'login.js')
 for name in ('login_watch.py','login_host.py','wechat-login.service'):
     files[name]=read(cloud/name)
 url='https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/linux64/chrome-linux64.zip'
